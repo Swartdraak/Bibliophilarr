@@ -20,6 +20,7 @@ process.
 
 ### Fixed
 
+- Cancel pending download monitoring callbacks when the app shuts down.
 - Keep download decision diagnostics on one line and leave release URLs out of
   exception log data.
 - Keep the author and its catalogue records when Delete Files cannot verify

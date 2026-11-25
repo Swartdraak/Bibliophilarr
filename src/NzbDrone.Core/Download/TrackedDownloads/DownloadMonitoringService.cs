@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using Microsoft.Extensions.Hosting;
 using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.TPL;
@@ -16,7 +18,8 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                                              IHandle<BookGrabbedEvent>,
                                              IHandle<TrackImportedEvent>,
                                              IHandle<DownloadsProcessedEvent>,
-                                             IHandle<TrackedDownloadsRemovedEvent>
+                                             IHandle<TrackedDownloadsRemovedEvent>,
+                                             IDisposable
     {
         private readonly IDownloadClientStatusService _downloadClientStatusService;
         private readonly IDownloadClientFactory _downloadClientFactory;
@@ -28,6 +31,9 @@ namespace NzbDrone.Core.Download.TrackedDownloads
         private readonly ITrackedDownloadService _trackedDownloadService;
         private readonly Logger _logger;
         private readonly Debouncer _refreshDebounce;
+        private readonly object _refreshSync = new object();
+        private readonly CancellationTokenRegistration _stoppingRegistration;
+        private bool _stopping;
 
         public DownloadMonitoringService(IDownloadClientStatusService downloadClientStatusService,
                                          IDownloadClientFactory downloadClientFactory,
@@ -37,6 +43,7 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                                          IFailedDownloadService failedDownloadService,
                                          ICompletedDownloadService completedDownloadService,
                                          ITrackedDownloadService trackedDownloadService,
+                                         IHostApplicationLifetime appLifetime,
                                          Logger logger)
         {
             _downloadClientStatusService = downloadClientStatusService;
@@ -50,11 +57,50 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             _logger = logger;
 
             _refreshDebounce = new Debouncer(QueueRefresh, TimeSpan.FromSeconds(5));
+            _stoppingRegistration = appLifetime.ApplicationStopping.Register(StopRefresh);
+        }
+
+        public void Dispose()
+        {
+            _stoppingRegistration.Dispose();
+            StopRefresh();
+        }
+
+        private void StopRefresh()
+        {
+            lock (_refreshSync)
+            {
+                if (_stopping)
+                {
+                    return;
+                }
+
+                _stopping = true;
+                _refreshDebounce.Pause();
+            }
         }
 
         private void QueueRefresh()
         {
-            _manageCommandQueue.Push(new RefreshMonitoredDownloadsCommand(), CommandPriority.High);
+            lock (_refreshSync)
+            {
+                // The timer callback may already have started when the host stops.
+                if (!_stopping)
+                {
+                    _manageCommandQueue.Push(new RefreshMonitoredDownloadsCommand(), CommandPriority.High);
+                }
+            }
+        }
+
+        private void RequestRefresh()
+        {
+            lock (_refreshSync)
+            {
+                if (!_stopping)
+                {
+                    _refreshDebounce.Execute();
+                }
+            }
         }
 
         private void Refresh()
@@ -165,12 +211,12 @@ namespace NzbDrone.Core.Download.TrackedDownloads
 
         public void Handle(BookGrabbedEvent message)
         {
-            _refreshDebounce.Execute();
+            RequestRefresh();
         }
 
         public void Handle(TrackImportedEvent message)
         {
-            _refreshDebounce.Execute();
+            RequestRefresh();
         }
 
         public void Handle(DownloadsProcessedEvent message)
