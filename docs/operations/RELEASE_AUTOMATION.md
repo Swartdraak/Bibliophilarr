@@ -147,7 +147,6 @@ gh workflow run "Metadata Migration Dry Run" \
 |---|---|---|---|---|
 | `GITHUB_TOKEN` | Built-in Actions token | Auto | current GitHub Actions workflows | Used for workflow API access and artifact publication within granted permissions. |
 | `SIXLABORS_LICENSE_KEY` | Actions secret | Required for licensed builds | `release.yml`, `package-rehearsal.yml` | Materialized during compilation and removed before artifact upload. |
-| `NPM_TOKEN` | `npm-publish` environment secret | Required for npm publish | `npm-publish.yml` | npmjs.org access token for publishing the `bibliophilarr` launcher package. |
 | `Bibliophilarr__Postgres__Host` | Runtime env var | Optional | app runtime/tests | Preferred PostgreSQL host key during rename migration. |
 | `Bibliophilarr__Postgres__Port` | Runtime env var | Optional | app runtime/tests | Preferred PostgreSQL port key during rename migration. |
 | `Bibliophilarr__Postgres__User` | Runtime env var | Optional | app runtime/tests | Preferred PostgreSQL user key during rename migration. |
@@ -160,6 +159,29 @@ gh workflow run "Metadata Migration Dry Run" \
 > **Removed**: Sentry (`SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_URL`) variables
 > were inherited from the legacy Azure Pipelines configuration and are no longer
 > used. Bibliophilarr uses GitHub Actions exclusively.
+
+## npm Trusted Publishing
+
+Before granting npm trust, restrict the GitHub `npm-publish` environment
+to release tags (`v*`) and the protected `main` branch used for manual
+dispatch. Protect release tag creation and prevent tag updates and deletion
+with a GitHub tag ruleset. If tags are not protected, require approval from
+a release maintainer for deployments to the environment.
+[GitHub environment protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+Before the first release using Trusted Publishing, a package maintainer
+adds a GitHub Actions trusted publisher in the npm settings for
+`bibliophilarr`. Use `Swartdraak` as the owner, `Bibliophilarr` as the
+repository, `npm-publish.yml` as the workflow filename, and `npm-publish`
+as the environment. Enable the `npm publish` action. The workflow uses
+OpenID Connect to obtain a short-lived credential and npm records build
+provenance for releases.
+
+Register the trusted publisher when the first approved release is ready.
+npm requires the first successful publication within two days of adding
+the configuration. Verify the registry version, distribution tag, and
+provenance before retiring the legacy token used by older release tags.
+[npm Trusted Publishing documentation](https://docs.npmjs.com/trusted-publishers/)
 
 ## Release procedure
 
@@ -255,7 +277,7 @@ Packaging scope note:
 - Packaging validation has been completed on `main` with the v1.0.0 release.
 - `release.yml` builds Linux x64/ARM64, macOS Intel/Apple Silicon, and Windows x64 packages. The release also includes the Windows x64 installer and checksums for all six assets.
 - `docker-image.yml` builds multi-platform Docker images, pushes to GHCR, signs with cosign, and runs Trivy scanning.
-- `npm-publish.yml` publishes the launcher package to npmjs.org when a release is published.
+- `npm-publish.yml` publishes the launcher package to npmjs.org when a verified release tag is pushed.
 
 Operator decision note:
 
