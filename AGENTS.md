@@ -169,6 +169,7 @@ Failure to retrieve live state is a tooling blocker, not evidence that the queue
 
 - Validate locally and complete PR metadata before publishing the first candidate. Batch related corrections into one push.
 - Reuse check output for the exact candidate. Diagnose the failing step before retrying only the affected job. Dispatch release rehearsals for an actual promotion or a defined validation gap.
+- Iterate on Linux for platform-independent changes. Use metered macOS environments for a specific macOS regression or final native acceptance, and reuse the existing exact-candidate result when available.
 - Use local reviewers and existing comments by default. Request a GitHub Copilot review only when the maintainer explicitly authorizes it for that PR. Check automatic review settings before marking a draft ready.
 - Preserve protected checks, independent QA, and exact release evidence. Group routine minor and patch dependency updates, while reviewing major and security updates separately.
 

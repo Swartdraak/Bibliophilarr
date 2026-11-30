@@ -17,7 +17,54 @@ permissions:
   contents: read
 
 jobs:
+  frontend:
+    name: Build shared release UI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout verified source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.22.2'
+
+      - name: Enable Yarn
+        shell: bash
+        run: |
+          corepack enable
+          corepack prepare yarn@1.22.19 --activate
+          yarn --version
+
+      - name: Build frontend
+        shell: bash
+        run: ./build.sh --frontend
+
+      - name: Record UI source and file checksums
+        shell: bash
+        run: |
+          git rev-parse 'HEAD^{commit}' > _output/package-ui.commit
+          cd _output
+          test -s UI/index.html
+          LC_ALL=C find UI -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > package-ui.sha256
+
+      - name: Upload shared release UI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-static-ui
+          path: |
+            _output/UI
+            _output/package-ui.commit
+            _output/package-ui.sha256
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
   package:
+    needs: frontend
     name: Build and Package (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -48,18 +95,6 @@ jobs:
           dotnet-version: '10.0.x'
           global-json-file: global.json
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22.22.2'
-
-      - name: Enable Yarn
-        shell: bash
-        run: |
-          corepack enable
-          corepack prepare yarn@1.22.19 --activate
-          yarn --version
-
       - name: Build backend
         shell: bash
         env:
@@ -74,9 +109,23 @@ jobs:
           export SIXLABORS_LICENSE_FILE="$license"
           ./build.sh --backend -r "$PACKAGE_RID" -f net10.0
 
-      - name: Build frontend
+      - name: Download the shared release UI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-static-ui
+          path: _output
+
+      - name: Verify UI source and file checksums
         shell: bash
-        run: ./build.sh --frontend
+        run: |
+          test "$(git rev-parse 'HEAD^{commit}')" = "$(cat _output/package-ui.commit)"
+          cd _output
+          test "$(find UI -type f | wc -l)" -eq "$(wc -l < package-ui.sha256)"
+          if [[ "$RUNNER_OS" == 'macOS' ]]; then
+            shasum -a 256 -c package-ui.sha256
+          else
+            sha256sum -c package-ui.sha256
+          fi
 
       - name: Assemble package
         shell: bash

@@ -187,6 +187,10 @@ The main-branch Docker build-only dispatch can still run before tagging.
 The internal `release-assets` transfer bundle expires after seven days.
 Public release downloads and the separate upgrade receipts follow their own
 retention settings. Use the published release for archived customer packages.
+Each package run builds the static WebUI once on Linux. Native package jobs
+verify the shared UI against the same source commit and checksums before
+assembling their platform archives. The intermediate UI artifact expires
+after one day.
 
 ## GitHub usage
 

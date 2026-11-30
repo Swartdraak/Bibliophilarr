@@ -276,6 +276,7 @@ jobs:
 
   macos-app-smoke:
     name: "macOS app execution (osx arm64/x64): start, ping, config round-trip, recovery"
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]' }}
     runs-on: macos-latest
     timeout-minutes: 60
 
