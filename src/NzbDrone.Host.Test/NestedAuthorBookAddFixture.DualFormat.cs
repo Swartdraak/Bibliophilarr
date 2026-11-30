@@ -173,7 +173,7 @@ namespace NzbDrone.Host.Test
                             var unrelatedSettings = new
                             {
                                 authorName = "Unrelated Keep Files Fixture",
-                                foreignAuthorId = "hardcover:author:789401",
+                                foreignAuthorId = "local:author:unrelated-keep-files-fixture",
                                 rootFolderPath = library,
                                 qualityProfileId = ebookProfile,
                                 metadataProfileId = metadataProfile,
