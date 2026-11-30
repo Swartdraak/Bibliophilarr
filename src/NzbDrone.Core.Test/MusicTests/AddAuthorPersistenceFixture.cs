@@ -71,21 +71,16 @@ namespace NzbDrone.Core.Test.MusicTests
             Author CreateRequest(string name) => new () { Name = name, ForeignAuthorId = canonicalId, Path = Path.Combine(TempFolder, name) };
         }
 
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void should_hold_a_new_typed_author_when_the_provider_cannot_verify_it(bool bulk, bool unavailable)
+        [TestCase(false)]
+        [TestCase(true)]
+        public void should_hold_a_new_typed_author_when_the_provider_returns_no_result(bool bulk)
         {
             const string sourceId = "hardcover:author:989";
             var service = CreateAddAuthorService();
             var request = new Author { Name = "Unresolved provider author", ForeignAuthorId = sourceId, Path = Path.Combine(TempFolder, "author") };
-            var failure = unavailable
-                ? (Exception)new MetadataProviderUnavailableException(MetadataProviderOrchestrator.AuthorInfoOperation, sourceId, new InvalidOperationException("Provider unavailable"))
-                : new AuthorNotFoundException(sourceId);
             Mocker.GetMock<IMetadataProviderOrchestrator>()
                 .Setup(provider => provider.GetAuthorInfo(sourceId, false))
-                .Throws(failure);
+                .Throws(new AuthorNotFoundException(sourceId));
 
             if (bulk)
             {

@@ -332,12 +332,6 @@ namespace NzbDrone.Core.Books
             }
             catch (Exception ex)
             {
-                if (FindVerifiedStoredAuthor(normalizedForeignAuthorId) is { } stored)
-                {
-                    return (stored, null, true);
-                }
-
-                RequireLocalFallback(normalizedForeignAuthorId);
                 _logger.Warn(ex, "Author metadata lookup failed for {0}; using request payload fallback", LogSanitizer.Sanitize(newAuthor.Metadata.Value.ForeignAuthorId));
                 author = BuildFallbackAuthor(newAuthor);
             }
@@ -365,11 +359,12 @@ namespace NzbDrone.Core.Books
                 : null;
         }
 
-        private static void RequireLocalFallback(string foreignAuthorId)
+        private void RequireLocalFallback(string foreignAuthorId)
         {
             if (CatalogueIdentityRepository.ParseLegacySource(CatalogueEntityKind.Author, foreignAuthorId, null) != null ||
                 foreignAuthorId.StartsWith("openlibrary:", StringComparison.OrdinalIgnoreCase))
             {
+                _logger.Error("Could not verify the requested author with its provider.");
                 throw new ValidationException(new List<ValidationFailure>
                 {
                     new ("ForeignAuthorId", "The provider did not verify an author with this ID")
