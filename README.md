@@ -140,8 +140,10 @@ pulling new images (`docker pull ghcr.io/swartdraak/bibliophilarr:latest`).
 
 If you are on v1.1.0, download the new package manually from GitHub Releases.
 The Updates screen in v1.1.0 cannot install v2.0.0 directly. For native v2.0.0
-packages, check the release manifest for the required .NET and ASP.NET Core
-runtimes and install them for your architecture before starting the new app.
+packages, download `release-manifest.json` from the same GitHub release.
+Install the listed .NET and ASP.NET Core runtimes for your architecture
+before starting the new app.
+[Release manifest guide](docs/operations/RELEASE_MANIFEST.md)
 
 1. Stop Bibliophilarr and keep a backup from the installed version. For SQLite,
    back up the entire application data directory while the app is stopped. For
