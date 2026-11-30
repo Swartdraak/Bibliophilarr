@@ -135,6 +135,26 @@ Bibliophilarr defaults to the `main` branch for stable releases. Updates are
 published when new versions are tagged and released. Docker users update by
 pulling new images (`docker pull ghcr.io/swartdraak/bibliophilarr:latest`).
 
+### Upgrade an existing installation
+
+1. Stop Bibliophilarr and keep a backup from the installed version. For SQLite,
+   back up the entire application data directory while the app is stopped. For
+   PostgreSQL, keep a matching database backup and application data backup.
+2. Download the package for your operating system and architecture from the
+   release page. Verify it against the published `SHA256SUMS.txt`. Extract a
+   portable archive into a separate application directory so you can keep the
+   previous executable for rollback.
+3. Start the new executable with the same application data directory or mount
+   and the same service account. If you use a custom data path, carry over the
+   existing `/data` argument. For Docker, keep the existing configuration
+   volume and media mounts when recreating the container with the new image.
+4. Sign in and check Settings, both library formats, and System Events before
+   removing the previous executable or image.
+
+To roll back, stop the new process and restore the matching pre-upgrade data
+backup before starting the old version. Database migrations and password
+upgrades can make an upgraded profile incompatible with the older executable.
+
 The update branch can be changed in Settings > General > Updates > Branch.
 Available options: `main` (stable), `master` (alias for main), `develop`, and
 `nightly`. Currently only `main`/`master` releases are published.
