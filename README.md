@@ -15,8 +15,9 @@ library automation, with support for open metadata providers.
 ## Current status
 
 The repository is operating in Phase 5 consolidation with Phase 6 hardening
-active. The v1.1.0 release is published and available via GitHub Releases,
-Docker (GHCR), and npm. Metadata delivery uses Hardcover as the primary
+active. The stable version and native downloads are listed on the
+[releases page](https://github.com/Swartdraak/Bibliophilarr/releases/latest).
+Container images and the npm launcher are also available. Metadata delivery uses Hardcover as the primary
 provider, Open Library as secondary coverage, and config-driven fallback,
 telemetry, diagnostics, and rollout controls.
 
@@ -136,6 +137,11 @@ published when new versions are tagged and released. Docker users update by
 pulling new images (`docker pull ghcr.io/swartdraak/bibliophilarr:latest`).
 
 ### Upgrade an existing installation
+
+If you are on v1.1.0, download the new package manually from GitHub Releases.
+The Updates screen in v1.1.0 cannot install v2.0.0 directly. For native v2.0.0
+packages, check the release manifest for the required .NET and ASP.NET Core
+runtimes and install them for your architecture before starting the new app.
 
 1. Stop Bibliophilarr and keep a backup from the installed version. For SQLite,
    back up the entire application data directory while the app is stopped. For

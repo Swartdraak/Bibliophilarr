@@ -53,10 +53,13 @@ recovery issue is closed.
 
 ## Branch and promotion posture
 
-- The release remains on hold pending full-library validation and maintainer
-  approval. [Release readiness](https://github.com/Swartdraak/Bibliophilarr/issues/484)
-  and [catalogue identity](https://github.com/Swartdraak/Bibliophilarr/issues/486)
-  are open.
+- The v2.0.0 candidate completed the full TrueNAS acceptance run. The frozen
+  build tracked all 533 expected files, linked 54 ebooks and 377 audiobooks
+  to their expected formats, and retained both distinct formats on 18 works.
+  It recorded a reason for each of the 102 held files. Four genuine providers
+  succeeded and the signed restart preserved the catalogue. Follow the
+  [release readiness issue](https://github.com/Swartdraak/Bibliophilarr/issues/484)
+  and [catalogue PR](https://github.com/Swartdraak/Bibliophilarr/pull/485).
 - Full-library acceptance uses a newly created native app database. Configure
   every supported metadata provider, scan both complete read-only target
   libraries in the same profile, and verify independent ebook and audiobook
@@ -130,15 +133,17 @@ recovery issue is closed.
   missing cached artwork for 692 catalogue works and one author. Completing
   the deferred downloads and improving source coverage remain open.
   [Artwork audit](https://github.com/Swartdraak/Bibliophilarr/issues/207#issuecomment-7128247998)
-- After the release hold is lifted, promote `develop -> staging` through a
-  pull request. Validate installation, metadata, full-library matching, and
-  release evidence on the consolidated revision.
+- Promote `develop -> staging` through a pull request after develop validation.
+  Validate installation, metadata, full-library matching, and release evidence
+  on the consolidated revision.
 - `staging -> main` follows staging checks and upgrade and rollback verification.
 
 ## Release and CI posture
 
-- The latest stable release is [v1.1.0](https://github.com/Swartdraak/Bibliophilarr/releases/tag/v1.1.0).
-- The next planned stable release is [v2.0.0](https://github.com/Swartdraak/Bibliophilarr/milestone/4).
+- The [latest stable release page](https://github.com/Swartdraak/Bibliophilarr/releases/latest)
+  identifies the current published release and package requirements.
+- The [v2.0.0 milestone](https://github.com/Swartdraak/Bibliophilarr/milestone/4)
+  tracks the major release and follow-up issues.
   The major version reflects the move to .NET 10 for native installations and
   the new database migrations. Validate upgrade and rollback with matching
   backups before promotion.
