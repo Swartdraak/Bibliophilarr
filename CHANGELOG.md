@@ -7,6 +7,10 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Recognize successful qBittorrent 5.2 logins and use their session cookies.
+
 ## [2.0.0]
 
 Native builds target .NET 10 and apply new catalogue and profile migrations.
