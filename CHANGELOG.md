@@ -7,6 +7,13 @@ process.
 
 ## [Unreleased]
 
+## [2.0.0]
+
+Native builds target .NET 10 and apply new catalogue and profile migrations.
+Before upgrading from v1.1.0, stop the app and keep a matching backup. Restore
+that backup before starting the old version if you need to roll back.
+[Upgrade instructions](README.md#upgrade-an-existing-installation)
+
 ### Added
 
 - Recover a missing cover from a linked M4B, EPUB, or supported AZW3 on Linux
