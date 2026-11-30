@@ -31,6 +31,7 @@ using NzbDrone.Core.MetadataSource.Hardcover;
 using NzbDrone.Core.MetadataSource.OpenLibrary;
 using NzbDrone.Core.MetadataSource.OpenLibrary.Resources;
 using NzbDrone.Core.ProgressMessaging;
+using NzbDrone.Core.RootFolders;
 using NzbDrone.Core.Test.Framework;
 using NzbDrone.Test.Common;
 
@@ -207,8 +208,9 @@ namespace NzbDrone.Core.Test.MetadataSource
             messages.Logs.Should().ContainInOrder("Warn", "Error");
         }
 
-        [Test]
-        public void should_report_bulk_refresh_failures_in_the_last_client_progress_message()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void should_report_bulk_refresh_failures_in_the_last_client_progress_message(bool allAuthors)
         {
             var authors = Enumerable.Range(1, 5).Select(id => new Author
             {
@@ -217,6 +219,7 @@ namespace NzbDrone.Core.Test.MetadataSource
             }).ToList();
             var ids = authors.Select(author => author.Id).ToList();
             Mocker.GetMock<IAuthorService>().Setup(service => service.GetAuthors(ids)).Returns(authors);
+            Mocker.GetMock<IAuthorService>().Setup(service => service.GetAllAuthors()).Returns(authors);
             Mocker.GetMock<IConfigService>().SetupGet(config => config.RescanAfterRefresh).Returns(RescanAfterRefreshType.Never);
 
             var orchestrator = Mocker.GetMock<IMetadataProviderOrchestrator>();
@@ -238,7 +241,11 @@ namespace NzbDrone.Core.Test.MetadataSource
                 .Throws(new InvalidOperationException("Unexpected refresh failure"));
             orchestrator.Setup(service => service.GetAuthorInfo(authors[4].ForeignAuthorId)).Returns((Author)null);
 
-            var command = new BulkRefreshAuthorCommand(ids);
+            var command = new BulkRefreshAuthorCommand(allAuthors ? new List<int>() : ids)
+            {
+                AllAuthors = allAuthors,
+                Trigger = CommandTrigger.Manual
+            };
             var model = new CommandModel { Body = command };
             var queue = Mocker.GetMock<IManageCommandQueue>();
             queue.Setup(service => service.SetMessage(model, It.IsAny<string>()))
@@ -269,9 +276,35 @@ namespace NzbDrone.Core.Test.MetadataSource
             }
 
             Mocker.GetMock<IAuthorMetadataService>().VerifyNoOtherCalls();
+            Mocker.GetMock<IAuthorService>().Verify(service => service.GetAllAuthors(), allAuthors ? Times.Once() : Times.Never());
+            if (allAuthors)
+            {
+                queue.Verify(service => service.SetMessage(model, "Refreshing metadata for 5 authors."), Times.Once);
+            }
+
             queue.Verify(service => service.SetMessage(model, model.Message), Times.Once);
             queue.VerifyNoOtherCalls();
             Mocker.GetMock<ICommandResultReporter>().Verify(reporter => reporter.Report(CommandResult.Unsuccessful), Times.Once);
+        }
+
+        [TestCase(false, CommandTrigger.Manual, false)]
+        [TestCase(true, CommandTrigger.Scheduled, false)]
+        [TestCase(true, CommandTrigger.Manual, true)]
+        public void should_not_expand_an_empty_bulk_request_without_a_manual_all_authors_action(bool allAuthors, CommandTrigger trigger, bool newAuthors)
+        {
+            var authors = Mocker.GetMock<IAuthorService>();
+            authors.Setup(service => service.GetAuthors(It.IsAny<IEnumerable<int>>())).Returns(new List<Author>());
+            Mocker.GetMock<IConfigService>().SetupGet(config => config.RescanAfterRefresh).Returns(RescanAfterRefreshType.Never);
+            Mocker.GetMock<IRootFolderService>().Setup(service => service.All()).Returns(new List<RootFolder>());
+
+            Subject.Execute(new BulkRefreshAuthorCommand(new List<int>(), newAuthors)
+            {
+                AllAuthors = allAuthors,
+                Trigger = trigger
+            });
+
+            authors.Verify(service => service.GetAllAuthors(), Times.Never());
+            Mocker.GetMock<IMetadataProviderOrchestrator>().VerifyNoOtherCalls();
         }
 
         [Test]
