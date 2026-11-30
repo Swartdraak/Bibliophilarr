@@ -52,8 +52,12 @@ process.
 
 ### Fixed
 
+- Verify the end of a full Open Library bibliography page before treating its
+  reported count as complete.
 - Show cover and portrait images that become available after a detail view has
   loaded its placeholder.
+- Keep filesystem and validation diagnostics on one line while preserving the
+  original errors returned to callers.
 - Keep download decision diagnostics on one line and leave release URLs out of
   exception log data.
 - Load every verified Hardcover series member across provider pages. Report
