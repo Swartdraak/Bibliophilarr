@@ -7,6 +7,10 @@ process.
 
 ## [Unreleased]
 
+### Changed
+
+- Publish the npm launcher through Trusted Publishing with build provenance.
+
 ## [2.0.0]
 
 Native builds target .NET 10 and apply new catalogue and profile migrations.

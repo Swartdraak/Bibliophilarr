@@ -26,6 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: npm/bibliophilarr-launcher
@@ -39,8 +42,9 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22.22.2'
+          node-version: '24.22.3'
           registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
 
       - name: Set package version
         run: npm version "$RELEASE_VERSION" --no-git-tag-version
@@ -51,4 +55,3 @@ jobs:
         run: npm publish --access public --tag "$NPM_DIST_TAG"
         env:
           NPM_DIST_TAG: ${{ needs.release-source.outputs.prerelease == 'true' && 'next' || 'latest' }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
