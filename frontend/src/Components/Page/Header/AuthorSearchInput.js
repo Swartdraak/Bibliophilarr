@@ -125,15 +125,12 @@ class AuthorSearchInput extends Component {
 
     this.setState({ value: '' });
 
-    const {
-      type,
-      titleSlug
-    } = item.item;
+    const result = item.item;
 
-    if (type === 'author') {
-      onGoToAuthor(titleSlug);
-    } else if (type === 'book') {
-      onGoToBook(titleSlug);
+    if (result.type === 'author') {
+      onGoToAuthor(result);
+    } else if (result.type === 'book') {
+      onGoToBook(result);
     }
   }
 
@@ -166,7 +163,7 @@ class AuthorSearchInput extends Component {
       return;
     }
 
-    if (event.key !== 'Tab' && event.key !== 'Enter') {
+    if (event.key !== 'Enter' || !this.state.value.trim()) {
       return;
     }
 
@@ -320,7 +317,8 @@ class AuthorSearchInput extends Component {
       className: styles.input,
       name: 'authorSearch',
       value,
-      placeholder: translate('Search'),
+      placeholder: translate('SearchBooksAndAuthors'),
+      'aria-label': translate('SearchBooksAndAuthors'),
       autoComplete: 'off',
       spellCheck: false,
       onChange: this.onChange,

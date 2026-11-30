@@ -81,6 +81,7 @@ class Tag extends Component {
       <Card
         className={styles.tag}
         overlayContent={true}
+        ariaLabel={translate('TagDetailsFor', { label })}
         onPress={this.onShowDetailsPress}
       >
         <div className={styles.label}>
@@ -136,7 +137,7 @@ class Tag extends Component {
               {
                 downloadClientIds.length ?
                   <div>
-                    {downloadClientIds.length} download client{indexerIds.length > 1 && 's'}
+                    {downloadClientIds.length} download client{downloadClientIds.length > 1 && 's'}
                   </div> :
                   null
               }

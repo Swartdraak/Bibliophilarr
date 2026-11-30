@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types';
 import React, { Suspense } from 'react';
 import { Redirect, Route } from 'react-router-dom';
+import CatalogueSeriesPage from 'Author/Details/CatalogueSeriesPage';
 import AuthorIndexConnector from 'Author/Index/AuthorIndexConnector';
 import BookIndexConnector from 'Book/Index/BookIndexConnector';
 import BookshelfConnector from 'Bookshelf/BookshelfConnector';
@@ -83,6 +84,18 @@ function AppRoutes(props) {
         />
 
         <Route
+          exact={true}
+          path="/library"
+          render={({ location }) => <Redirect to={{ ...location, pathname: getPathWithUrlBase('/authors') }} />}
+        />
+
+        <Route
+          exact={true}
+          path="/search"
+          render={({ location }) => <Redirect to={{ ...location, pathname: getPathWithUrlBase('/add/search') }} />}
+        />
+
+        <Route
           path="/add/search"
           component={AddNewItemConnector}
         />
@@ -112,6 +125,11 @@ function AppRoutes(props) {
         <Route
           path="/book/:titleSlug"
           component={BookDetailsPageConnector}
+        />
+
+        <Route
+          path="/series/:identifier"
+          component={CatalogueSeriesPage}
         />
 
         {/*

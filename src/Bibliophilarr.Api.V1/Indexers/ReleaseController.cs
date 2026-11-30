@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Bibliophilarr.Http;
 using FluentValidation;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using NLog;
 using NzbDrone.Common.Cache;
 using NzbDrone.Common.Extensions;
+using NzbDrone.Common.Http;
 using NzbDrone.Core.Books;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.Download;
@@ -128,7 +130,9 @@ namespace Bibliophilarr.Api.V1.Indexers
             }
             catch (ReleaseDownloadException ex)
             {
-                _logger.Error(ex, "Getting release from indexer failed");
+                var failure = ex.InnerException ?? ex;
+                var status = failure is HttpException { Response: { } response } ? (int?)response.StatusCode : null;
+                _logger.Error("Getting release from indexer failed ({0}, HTTP status {1}).", failure.GetType().Name, status);
                 throw new NzbDroneClientException(HttpStatusCode.Conflict, "Getting release from indexer failed");
             }
 
@@ -136,11 +140,11 @@ namespace Bibliophilarr.Api.V1.Indexers
         }
 
         [HttpGet]
-        public async Task<List<ReleaseResource>> GetReleases(int? bookId, int? authorId)
+        public async Task<List<ReleaseResource>> GetReleases(int? bookId, int? authorId, FormatType? formatType = null)
         {
             if (bookId.HasValue)
             {
-                return await GetBookReleases(int.Parse(Request.Query["bookId"]));
+                return await GetBookReleases(bookId.Value, formatType);
             }
 
             if (authorId.HasValue)
@@ -151,11 +155,16 @@ namespace Bibliophilarr.Api.V1.Indexers
             return await GetRss();
         }
 
-        private async Task<List<ReleaseResource>> GetBookReleases(int bookId)
+        private async Task<List<ReleaseResource>> GetBookReleases(int bookId, FormatType? formatType)
         {
             try
             {
                 var decisions = await _releaseSearchService.BookSearch(bookId, true, true, true);
+                if (formatType.HasValue)
+                {
+                    decisions = decisions.Where(decision => decision.RemoteBook?.MatchesKnownFormat(formatType.Value) == true).ToList();
+                }
+
                 var prioritizedDecisions = _prioritizeDownloadDecision.PrioritizeDecisions(decisions);
 
                 return MapDecisions(prioritizedDecisions);

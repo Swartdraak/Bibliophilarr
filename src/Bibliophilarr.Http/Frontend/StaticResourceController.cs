@@ -1,12 +1,16 @@
 using System.Collections.Generic;
 using System.Linq;
+using Bibliophilarr.Http.Authentication;
 using Bibliophilarr.Http.Extensions;
 using Bibliophilarr.Http.Frontend.Mappers;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
 using NLog;
 using NzbDrone.Common.Instrumentation;
+using NzbDrone.Core.Authentication;
+using NzbDrone.Core.Configuration;
 
 namespace Bibliophilarr.Http.Frontend
 {
@@ -26,9 +30,23 @@ namespace Bibliophilarr.Http.Frontend
 
         [AllowAnonymous]
         [HttpGet("login")]
-        public IActionResult LoginPage()
+        public IActionResult LoginPage([FromServices] IAuthenticationService authenticationService,
+                                       [FromServices] IConfigFileProvider config,
+                                       [FromServices] IAntiforgery antiforgery,
+                                       [FromQuery] bool setupInvalid = false)
         {
-            return MapResource("login");
+            if (_requestMappers.OfType<LoginHtmlMapper>().SingleOrDefault() is not { } mapper)
+            {
+                return MapResource("login");
+            }
+
+            var tokens = antiforgery.GetAndStoreTokens(HttpContext);
+            Response.Headers.DisableCache();
+            var showSetup = FirstAccountSetup.IsDirectLocalRequest(HttpContext) &&
+                config.AuthenticationMethod == AuthenticationType.Forms &&
+                config.AuthenticationRequired == AuthenticationRequiredType.Enabled &&
+                authenticationService.FindUser() == null;
+            return showSetup ? mapper.GetSetupResponse(tokens.RequestToken, setupInvalid) : mapper.GetLoginResponse(tokens.RequestToken);
         }
 
         [EnableCors("AllowGet")]

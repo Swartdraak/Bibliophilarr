@@ -43,7 +43,8 @@ namespace NzbDrone.Core.MediaFiles
         private readonly ICalibreProxy _calibre;
         private readonly Logger _logger;
         private static readonly Regex IsbnPattern = new Regex(@"(?:97[89])?\d{9}[\dXx]", RegexOptions.Compiled);
-        private static readonly Regex AsinPattern = new Regex(@"\b[A-Za-z0-9]{10}\b", RegexOptions.Compiled);
+        private static readonly Regex LabelledAsinPattern = new Regex(@"\bASIN(?:\s*[:=._-]\s*|\s+)([A-Z0-9]{10})\b", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex AmazonAsinPattern = new Regex(@"\bB[0-9][A-Z0-9]{8}\b", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex BracketedMetadataPattern = new Regex(@"\[[^\]]*\]|\([^\)]*\)", RegexOptions.Compiled);
         private static readonly Regex YearTokenPattern = new Regex(@"^(19|20)\d{2}$", RegexOptions.Compiled);
         private static readonly HashSet<string> MetadataNoiseTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -300,7 +301,7 @@ namespace NzbDrone.Core.MediaFiles
                     _logger.Trace(meta.ToJson());
 
                     result.Isbn = GetIsbn(meta?.Identifiers);
-                    result.Asin = meta?.Identifiers?.FirstOrDefault(x => x.Scheme?.ToLower().Contains("asin") ?? false)?.Identifier;
+                    result.Asin = meta?.Identifiers?.FirstOrDefault(x => x.Scheme?.Contains("asin", StringComparison.OrdinalIgnoreCase) == true)?.Identifier;
                     result.Language = meta?.Languages?.FirstOrDefault();
                     result.Publisher = meta?.Publishers?.FirstOrDefault();
                     result.Disambiguation = meta?.Description;
@@ -339,9 +340,11 @@ namespace NzbDrone.Core.MediaFiles
 
             try
             {
-                var book = new Azw3File(file);
+                using var stream = File.OpenRead(file);
+                var book = new Azw3File(stream);
                 result.Authors = book.Authors;
                 result.BookTitle = book.Title;
+                result.Isbn = Isbn.AsIsbn13(book.Isbn);
                 result.Asin = book.Asin;
                 result.Language = book.Language;
                 result.Disambiguation = book.Description;
@@ -351,6 +354,7 @@ namespace NzbDrone.Core.MediaFiles
 
                 result.BookTitleConfidence = result.BookTitle.IsNotNullOrWhiteSpace() ? 0.9 : 0.0;
                 result.AuthorConfidence = result.Authors?.Any() == true ? 0.9 : 0.0;
+                result.IsbnConfidence = result.Isbn.IsNotNullOrWhiteSpace() ? 0.97 : 0.0;
                 result.AsinConfidence = result.Asin.IsNotNullOrWhiteSpace() ? 0.92 : 0.0;
                 result.PublisherConfidence = result.Publisher.IsNotNullOrWhiteSpace() ? 0.7 : 0.0;
                 result.LanguageConfidence = result.Language.IsNotNullOrWhiteSpace() ? 0.7 : 0.0;
@@ -366,11 +370,12 @@ namespace NzbDrone.Core.MediaFiles
             }
             catch (Exception e)
             {
-                var azwFormat = Path.GetExtension(file).Equals(".mobi", StringComparison.OrdinalIgnoreCase) ? "MOBI" : "AZW3";
+                var isMobi = Path.GetExtension(file).Equals(".mobi", StringComparison.OrdinalIgnoreCase);
+                var azwFormat = isMobi ? "MOBI" : "AZW3";
                 _logger.Warn(e, "Corrupt or unreadable {0}: '{1}'. Tag parsing failed; using filename fallback. Convert or repair via Calibre to restore full metadata.", azwFormat, file);
                 result.Quality = new QualityModel
                 {
-                    Quality = Path.GetExtension(file) == ".mobi" ? Quality.MOBI : Quality.AZW3,
+                    Quality = isMobi ? Quality.MOBI : Quality.AZW3,
                     QualityDetectionSource = QualityDetectionSource.Extension
                 };
                 ApplyFilenameFallback(file, result, 0.88);
@@ -445,7 +450,8 @@ namespace NzbDrone.Core.MediaFiles
         private void ApplyFilenameFallback(string file, ParsedTrackInfo result, double fieldConfidence)
         {
             var filename = Path.GetFileName(file);
-            var parsed = Parser.Parser.ParseTitle(filename) ?? Parser.Parser.ParseTitle(file);
+            var parsedFilename = Parser.Parser.ParseTitle(filename);
+            var parsed = parsedFilename ?? Parser.Parser.ParseTitle(file);
             if (parsed == null)
             {
                 return;
@@ -472,8 +478,8 @@ namespace NzbDrone.Core.MediaFiles
                 parsedTitle = swappedFilenamePair.Title;
             }
 
-            var parsedIsbn = NormalizeIsbn(parsed.Isbn) ?? TryExtractIsbnFromText(filename) ?? TryExtractIsbnFromText(file);
-            var parsedAsin = NormalizeAsin(parsed.Asin) ?? TryExtractAsinFromText(filename) ?? TryExtractAsinFromText(file);
+            var parsedIsbn = NormalizeIsbn(parsedFilename?.Isbn) ?? TryExtractIsbnFromText(filename);
+            var parsedAsin = TryExtractAsinFromText(filename);
 
             if (parsedAuthors.Any() && ShouldUseFilenameAuthors(result, parsedAuthors, fieldConfidence))
             {
@@ -878,23 +884,21 @@ namespace NzbDrone.Core.MediaFiles
             return null;
         }
 
-        private string TryExtractAsinFromText(string text)
+        private static string TryExtractAsinFromText(string text)
         {
             if (text.IsNullOrWhiteSpace())
             {
                 return null;
             }
 
-            foreach (Match match in AsinPattern.Matches(text))
+            var labelled = LabelledAsinPattern.Match(text);
+            if (labelled.Success)
             {
-                var asin = NormalizeAsin(match.Value);
-                if (asin != null)
-                {
-                    return asin;
-                }
+                return labelled.Groups[1].Value.ToUpperInvariant();
             }
 
-            return null;
+            var amazon = AmazonAsinPattern.Match(text);
+            return amazon.Success ? amazon.Value.ToUpperInvariant() : null;
         }
 
         private void LogFallbackOutcome(string file, ParsedTrackInfo result, string format)
@@ -937,58 +941,13 @@ namespace NzbDrone.Core.MediaFiles
             {
                 return null;
             }
-            else if ((isbn.Length == 10 && ValidateIsbn10(isbn)) ||
-                (isbn.Length == 13 && ValidateIsbn13(isbn)))
+            else if ((isbn.Length == 10 && Isbn.IsValid10(isbn)) ||
+                (isbn.Length == 13 && Isbn.IsValid13(isbn)))
             {
                 return isbn;
             }
 
             return null;
-        }
-
-        private static char Isbn10Checksum(string isbn)
-        {
-            var sum = 0;
-            for (var i = 0; i < 9; i++)
-            {
-                sum += int.Parse(isbn[i].ToString()) * (10 - i);
-            }
-
-            var result = sum % 11;
-
-            if (result == 0)
-            {
-                return '0';
-            }
-            else if (result == 1)
-            {
-                return 'X';
-            }
-
-            return (11 - result).ToString()[0];
-        }
-
-        private static char Isbn13Checksum(string isbn)
-        {
-            var result = 0;
-            for (var i = 0; i < 12; i++)
-            {
-                result += int.Parse(isbn[i].ToString()) * ((i % 2 == 0) ? 1 : 3);
-            }
-
-            result %= 10;
-
-            return result == 0 ? '0' : (10 - result).ToString()[0];
-        }
-
-        private static bool ValidateIsbn10(string isbn)
-        {
-            return ulong.TryParse(isbn.Substring(0, 9), out _) && isbn[9] == Isbn10Checksum(isbn);
-        }
-
-        private static bool ValidateIsbn13(string isbn)
-        {
-            return ulong.TryParse(isbn, out _) && isbn[12] == Isbn13Checksum(isbn);
         }
     }
 }

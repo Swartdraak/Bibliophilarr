@@ -1,6 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
@@ -23,7 +27,7 @@ namespace Bibliophilarr.Http.Authentication
 
     public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthenticationOptions>
     {
-        private readonly string _apiKey;
+        private readonly IConfigFileProvider _config;
 
         public ApiKeyAuthenticationHandler(IOptionsMonitor<ApiKeyAuthenticationOptions> options,
             ILoggerFactory logger,
@@ -31,7 +35,7 @@ namespace Bibliophilarr.Http.Authentication
             IConfigFileProvider config)
             : base(options, logger, encoder)
         {
-            _apiKey = config.ApiKey;
+            _config = config;
         }
 
         private string ParseApiKey()
@@ -48,7 +52,14 @@ namespace Bibliophilarr.Http.Authentication
                 return headerValue.FirstOrDefault();
             }
 
-            return Request.Headers["Authorization"].FirstOrDefault()?.Replace("Bearer ", "");
+            var authorization = Request.Headers["Authorization"].FirstOrDefault();
+            if (AuthenticationHeaderValue.TryParse(authorization, out var credential) &&
+                string.Equals(credential.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase))
+            {
+                return credential.Parameter;
+            }
+
+            return null;
         }
 
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -60,7 +71,19 @@ namespace Bibliophilarr.Http.Authentication
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 
-            if (_apiKey == providedApiKey)
+            // Read the API key from the config provider per request rather than
+            // caching it once in the constructor. On a cold boot the value
+            // captured at construction time can be a pre-finalization key that
+            // differs from the key ultimately persisted to config.xml during
+            // startup; because the old cache was never invalidated, the
+            // persisted key could never authenticate until a restart (issue #309).
+            var currentApiKey = _config.ApiKey;
+
+            // Keep exact string equality without revealing where equal-length keys differ.
+            if (!string.IsNullOrWhiteSpace(currentApiKey) &&
+                CryptographicOperations.FixedTimeEquals(
+                    MemoryMarshal.AsBytes(currentApiKey.AsSpan()),
+                    MemoryMarshal.AsBytes(providedApiKey.AsSpan())))
             {
                 var claims = new List<Claim>
                 {

@@ -1,20 +1,182 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using NLog;
 using NUnit.Framework;
+using NzbDrone.Common.Cache;
+using NzbDrone.Common.EnvironmentInfo;
+using NzbDrone.Common.Http;
+using NzbDrone.Common.Http.Dispatchers;
+using NzbDrone.Common.TPL;
 using NzbDrone.Core.Books;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.MetadataSource;
+using NzbDrone.Core.MetadataSource.GoogleBooks;
+using NzbDrone.Core.MetadataSource.Hardcover;
 
 namespace NzbDrone.Core.Test.MetadataSource
 {
     [TestFixture]
     public class MetadataProviderRegistryFixture
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void should_report_the_same_hardcover_deadline_after_a_direct_or_fallback_response(bool fallbackFirst)
+        {
+            const string upstreamBody = """{"error":"fixture-marker: retry in 72096 seconds"}""";
+            var logger = LogManager.GetCurrentClassLogger();
+            var cache = new CacheManager();
+            var dispatcher = new Mock<IHttpDispatcher>(MockBehavior.Strict);
+            dispatcher.Setup(x => x.GetResponseAsync(It.IsAny<HttpRequest>(), It.IsAny<CookieContainer>()))
+                .ReturnsAsync((HttpRequest request, CookieContainer _) => new HttpResponse(
+                    request,
+                    new HttpHeader { ContentType = "application/json", ["Retry-After"] = "30" },
+                    upstreamBody,
+                    HttpStatusCode.TooManyRequests));
+            var pace = Mock.Of<IRateLimitService>();
+            var http = new HttpClient(Array.Empty<IHttpRequestInterceptor>(), cache, pace, dispatcher.Object, logger);
+            var config = new Mock<IConfigService>();
+            config.SetupGet(x => x.EnableHardcoverFallback).Returns(true);
+            config.SetupGet(x => x.HardcoverApiToken).Returns("synthetic-provider-token");
+            var hardcover = new HardcoverFallbackSearchProvider(config.Object, http, logger);
+            var alternate = new TestBookSearchProvider("Other", 20, true);
+            var registry = new MetadataProviderRegistry(new IMetadataProvider[] { hardcover, alternate }, config.Object, logger, cache);
+            var operationTelemetry = new MetadataProviderTelemetryService();
+            var fallback = new BookSearchFallbackExecutionService(pace, new ProviderTelemetryService(registry, logger), operationTelemetry, registry, cache, logger);
+            var orchestrator = new MetadataProviderOrchestrator(registry, operationTelemetry, logger);
+
+            var before = DateTime.UtcNow;
+            if (fallbackFirst)
+            {
+                fallback.Search(hardcover, "Fixture work", "Fixture author").Should().BeEmpty();
+            }
+            else
+            {
+                orchestrator.SearchForNewBook("Fixture work", "Fixture author").Should().BeNull();
+            }
+
+            var active = registry.GetProvidersHealthStatus()["Hardcover"];
+            active.CooldownUntilUtc.Should().BeOnOrAfter(before.AddSeconds(72096));
+            active.CooldownUntilUtc.Should().BeOnOrBefore(DateTime.UtcNow.AddSeconds(72096));
+            active.RetryAfterRemainingSeconds.Should().BeInRange(72090, 72096);
+            active.ConsecutiveFailures.Should().Be(fallbackFirst ? 1 : 0);
+            active.RateLimitWindowRequests.Should().Be(fallbackFirst ? 1 : 0);
+
+            fallback.Search(hardcover, "Fixture work", "Fixture author").Should().BeEmpty();
+            orchestrator.SearchForNewBook("Fixture work", "Fixture author").Should().BeNull();
+            orchestrator.SearchForNewAuthor("Fixture author").Should().BeNull();
+            var scoped = Assert.Throws<MetadataProviderUnavailableException>(() => orchestrator.GetAuthorInfo("hardcover:author:42"));
+            scoped.InnerException.Should().BeOfType<TooManyRequestsException>().Which.IsLocallySuppressed.Should().BeTrue();
+
+            var snapshots = operationTelemetry.GetOperationSnapshots();
+            snapshots.Should().ContainSingle(x => x.ProviderName == "Hardcover" && x.Calls == 1 && x.Failures == 1);
+            snapshots.Count(x => x.ProviderName == "Hardcover").Should().Be(1);
+            var health = registry.GetProvidersHealthStatus();
+            health["Hardcover"].CooldownUntilUtc.Should().Be(active.CooldownUntilUtc);
+            health["Hardcover"].ConsecutiveFailures.Should().Be(active.ConsecutiveFailures);
+            health["Hardcover"].RateLimitWindowRequests.Should().Be(active.RateLimitWindowRequests);
+            health["Other"].CooldownUntilUtc.Should().BeNull();
+            dispatcher.Verify(x => x.GetResponseAsync(It.IsAny<HttpRequest>(), It.IsAny<CookieContainer>()), Times.Once());
+
+            var independent = active.CooldownUntilUtc.Value.AddHours(1);
+            registry.UpdateProviderHealth("Hardcover", new ProviderHealthStatus { CooldownUntilUtc = independent });
+            registry.GetProvidersHealthStatus()["Hardcover"].CooldownUntilUtc.Should().Be(independent);
+            HardcoverRateLimitGate.Get(cache).CooldownUntilUtc.Should().Be(active.CooldownUntilUtc);
+        }
+
+        [Test]
+        public void should_restore_the_hardcover_hold_for_health_and_dispatch_in_the_same_profile()
+        {
+            var profile = Directory.CreateTempSubdirectory();
+            var freshProfile = Directory.CreateTempSubdirectory();
+            var logger = LogManager.GetCurrentClassLogger();
+            var dispatcher = new Mock<IHttpDispatcher>(MockBehavior.Strict);
+            dispatcher.Setup(x => x.GetResponseAsync(It.IsAny<HttpRequest>(), It.IsAny<CookieContainer>()))
+                .ReturnsAsync((HttpRequest request, CookieContainer _) => new HttpResponse(
+                    request,
+                    new HttpHeader { ["Retry-After"] = "3600" },
+                    "",
+                    HttpStatusCode.TooManyRequests));
+            var pace = Mock.Of<IRateLimitService>();
+            var folders = Mock.Of<IAppFolderInfo>(x => x.AppDataFolder == profile.FullName);
+            var freshFolders = Mock.Of<IAppFolderInfo>(x => x.AppDataFolder == freshProfile.FullName);
+
+            HttpClient CreateHttp(ICacheManager cache, IAppFolderInfo folderInfo) =>
+                new HttpClient(Array.Empty<IHttpRequestInterceptor>(), cache, pace, dispatcher.Object, logger, folderInfo);
+
+            HttpRequest Request() => new HttpRequest("https://api.hardcover.app/v1/graphql")
+            {
+                Method = System.Net.Http.HttpMethod.Post,
+                SuppressHttpError = true
+            };
+
+            try
+            {
+                var firstCache = new CacheManager();
+                HardcoverRateLimitGate.Get(firstCache).CooldownUntilUtc.Should().BeNull();
+                var client = CreateHttp(firstCache, folders);
+                HardcoverRateLimitGate.Get(firstCache).CooldownUntilUtc.Should().BeNull();
+                Directory.EnumerateFileSystemEntries(profile.FullName).Should().BeEmpty();
+                var first = client.Execute(Request());
+                first.IsLocallySuppressed.Should().BeFalse();
+                first.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+                var deadline = HardcoverRateLimitGate.Get(firstCache).CooldownUntilUtc;
+                deadline.Should().NotBeNull();
+                var file = Directory.GetFiles(profile.FullName).Should().ContainSingle().Which;
+                File.ReadAllText(file).Should().Be(deadline.Value.Ticks.ToString(CultureInfo.InvariantCulture));
+
+                var reopenedCache = new CacheManager();
+                var hardcover = new TestBookSearchProvider("Hardcover", 10, true);
+                var alternate = new TestBookSearchProvider("Other", 20, true);
+                var registry = new MetadataProviderRegistry(new[] { hardcover, alternate }, null, logger, reopenedCache, folders);
+                var health = registry.GetProvidersHealthStatus();
+                health["Hardcover"].CooldownUntilUtc.Should().Be(deadline);
+                health["Hardcover"].RetryAfterRemainingSeconds.Should().BeInRange(3590, 3600);
+                health["Other"].CooldownUntilUtc.Should().BeNull();
+
+                var held = CreateHttp(reopenedCache, folders).Execute(Request());
+                held.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+                held.IsLocallySuppressed.Should().BeTrue();
+                HardcoverRateLimitGate.Get(reopenedCache).CooldownUntilUtc.Should().Be(deadline);
+                dispatcher.Verify(x => x.GetResponseAsync(It.IsAny<HttpRequest>(), It.IsAny<CookieContainer>()), Times.Once());
+
+                var fresh = CreateHttp(new CacheManager(), freshFolders).Execute(Request());
+                fresh.IsLocallySuppressed.Should().BeFalse();
+                dispatcher.Verify(x => x.GetResponseAsync(It.IsAny<HttpRequest>(), It.IsAny<CookieContainer>()), Times.Exactly(2));
+            }
+            finally
+            {
+                profile.Delete(recursive: true);
+                freshProfile.Delete(recursive: true);
+            }
+        }
+
+        [Test]
+        public void should_not_count_a_hardcover_override_until_the_adapter_can_search()
+        {
+            var config = new Mock<IConfigService>();
+            config.SetupGet(settings => settings.HardcoverApiToken).Returns("synthetic-provider-token");
+            var http = new Mock<IHttpClient>(MockBehavior.Strict);
+            var hardcover = new HardcoverFallbackSearchProvider(config.Object, http.Object, LogManager.GetCurrentClassLogger());
+            var registry = new MetadataProviderRegistry(new[] { hardcover });
+            registry.EnableProvider("Hardcover");
+
+            registry.GetProviders().Should().Contain(hardcover);
+            registry.HasConfiguredBookLookup.Should().BeFalse();
+            config.SetupGet(settings => settings.EnableHardcoverFallback).Returns(true);
+            registry.HasConfiguredBookLookup.Should().BeTrue();
+            registry.DisableProvider("Hardcover");
+            registry.HasConfiguredBookLookup.Should().BeFalse();
+            http.VerifyNoOtherCalls();
+        }
+
         [Test]
         public void should_return_enabled_providers_sorted_by_priority()
         {
@@ -120,6 +282,55 @@ namespace NzbDrone.Core.Test.MetadataSource
 
             health["OpenLibrary"].Health.Should().Be(ProviderHealth.Degraded);
             health["OpenLibrary"].SuccessRate.Should().Be(0.6);
+        }
+
+        [Test]
+        public void should_report_remaining_seconds_from_the_active_deadline()
+        {
+            var registry = new MetadataProviderRegistry(new[] { new TestBookSearchProvider("Inventaire", 10, true) });
+            var deadline = DateTime.UtcNow.AddMinutes(25);
+            var stored = new ProviderHealthStatus
+            {
+                Health = ProviderHealth.Degraded,
+                CooldownUntilUtc = deadline,
+                RetryAfterRemainingSeconds = 1800
+            };
+            registry.UpdateProviderHealth("Inventaire", stored);
+
+            var health = registry.GetProvidersHealthStatus()["Inventaire"];
+
+            health.CooldownUntilUtc.Should().Be(deadline);
+            health.RetryAfterRemainingSeconds.Should().BeInRange(1490, 1500);
+            health.Health.Should().Be(ProviderHealth.Degraded);
+            stored.RetryAfterRemainingSeconds.Should().Be(1800);
+        }
+
+        [TestCase("Inventaire", true)]
+        [TestCase("GoogleBooks", true)]
+        [TestCase("GoogleBooks", false)]
+        public void should_clear_inactive_deadlines_and_remaining_seconds(string providerName, bool withPastDeadline)
+        {
+            var google = new GoogleBooksFallbackSearchProvider(Mock.Of<IConfigService>(), Mock.Of<IHttpClient>(), new CacheManager(), LogManager.GetCurrentClassLogger());
+            var registry = new MetadataProviderRegistry(new IMetadataProvider[]
+            {
+                new TestBookSearchProvider("Inventaire", 10, true),
+                google
+            });
+            var lastChecked = DateTime.UtcNow.AddMinutes(-1);
+            registry.UpdateProviderHealth(providerName, new ProviderHealthStatus
+            {
+                Health = ProviderHealth.Degraded,
+                LastChecked = lastChecked,
+                CooldownUntilUtc = withPastDeadline ? lastChecked : null,
+                RetryAfterRemainingSeconds = 27
+            });
+
+            var health = registry.GetProvidersHealthStatus()[providerName];
+
+            health.CooldownUntilUtc.Should().BeNull();
+            health.RetryAfterRemainingSeconds.Should().Be(0);
+            health.LastChecked.Should().Be(lastChecked);
+            health.Health.Should().Be(ProviderHealth.Degraded);
         }
 
         [Test]

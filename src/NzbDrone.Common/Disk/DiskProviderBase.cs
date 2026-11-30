@@ -37,7 +37,6 @@ namespace NzbDrone.Common.Disk
 
         public abstract long? GetAvailableSpace(string path);
         public abstract void InheritFolderPermissions(string filename);
-        public abstract void SetEveryonePermissions(string filename);
         public abstract void SetFilePermissions(string path, string mask, string group);
         public abstract void SetPermissions(string path, string mask, string group);
         public abstract void CopyPermissions(string sourcePath, string targetPath);
@@ -99,6 +98,11 @@ namespace NzbDrone.Common.Disk
             }
         }
 
+        public virtual void EnsurePrivateFolder(string path)
+        {
+            EnsureFolder(path);
+        }
+
         public bool FolderExists(string path)
         {
             Ensure.That(path, () => path).IsValidPath(PathValidationType.CurrentOs);
@@ -145,7 +149,10 @@ namespace NzbDrone.Common.Disk
             }
             catch (Exception e)
             {
-                Logger.Trace("Directory '{0}' isn't writable. {1}", path, e.Message);
+                Logger.Trace(
+                    "Directory '{0}' isn't writable. {1}",
+                    LogSanitizer.Sanitize(path),
+                    LogSanitizer.Sanitize(e.Message));
                 return false;
             }
         }
@@ -505,7 +512,11 @@ namespace NzbDrone.Common.Disk
             }
             catch (Exception ex)
             {
-                Logger.Debug(ex, $"Failed to get mount for path {path}");
+                Logger.Debug(
+                    "Failed to get mount for path {0}. {1}: {2}",
+                    LogSanitizer.Sanitize(path),
+                    ex.GetType().Name,
+                    LogSanitizer.Sanitize(ex.Message));
                 return null;
             }
         }
@@ -534,6 +545,11 @@ namespace NzbDrone.Common.Disk
 
         public List<IFileInfo> GetFileInfos(string path, bool recursive = false)
         {
+            return GetFileInfos(path, recursive, ignoreInaccessible: true);
+        }
+
+        public List<IFileInfo> GetFileInfos(string path, bool recursive, bool ignoreInaccessible)
+        {
             Ensure.That(path, () => path).IsValidPath(PathValidationType.CurrentOs);
 
             var di = _fileSystem.DirectoryInfo.FromDirectoryName(path);
@@ -541,7 +557,7 @@ namespace NzbDrone.Common.Disk
             return di.EnumerateFiles("*", new EnumerationOptions
             {
                 RecurseSubdirectories = recursive,
-                IgnoreInaccessible = true
+                IgnoreInaccessible = ignoreInaccessible
             }).ToList();
         }
 

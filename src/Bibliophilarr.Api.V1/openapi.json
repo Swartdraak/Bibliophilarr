@@ -200,6 +200,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The configured metadata providers could not verify the author bibliography. The request can be retried later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["message"],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -696,6 +712,7 @@
         "tags": [
           "Book"
         ],
+        "description": "Submit an explicit editions array. For a work by an existing author, you may instead omit editions and send the exact provider work ID in foreignBookId and a typed source edition ID in foreignEditionId. Include the nested author with its provider ID, valid quality and metadata profiles, and a valid root folder path if author.path is absent. The edition ID must refer to a source edition of that work. Work-level placeholders cannot select an edition.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -716,8 +733,8 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK",
+          "201": {
+            "description": "Created",
             "content": {
               "text/plain": {
                 "schema": {
@@ -732,6 +749,27 @@
               "text/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BookResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The requested edition, work, or author could not be verified for this add."
+          },
+          "409": {
+            "description": "The provider edition is already owned by another book, or the requested scalar work already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             }
@@ -981,6 +1019,7 @@
         "tags": [
           "BookFile"
         ],
+        "description": "Returns files for the supplied author, book, file IDs or Unmapped selection. At least one selector is required.",
         "parameters": [
           {
             "name": "authorId",
@@ -1018,6 +1057,14 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "formatType",
+            "in": "query",
+            "description": "Filters results by ebook or audiobook for selected books when dual-format tracking is enabled.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1046,6 +1093,16 @@
                   "items": {
                     "$ref": "#/components/schemas/BookFileResource"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An author, book, file ID or Unmapped selection is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
                 }
               }
             }
@@ -1414,6 +1471,14 @@
             "schema": {
               "type": "boolean",
               "default": false
+            }
+          },
+          {
+            "name": "tags",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": ""
             }
           }
         ],
@@ -4520,6 +4585,17 @@
         "tags": [
           "ManualImport"
         ],
+        "parameters": [
+          {
+            "name": "reportRejectionStatus",
+            "in": "query",
+            "description": "If true, use HTTP 422 for nonempty previews with no accepted selections.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4549,8 +4625,34 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "202": {
+            "description": "Selection preview. Apply accepted selections separately with the ManualImport command. Without reportRejectionStatus, this status also carries wholly rejected rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ManualImportResource"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed or no submitted item supplies a usable catalogue book ID."
+          },
+          "422": {
+            "description": "Requested with reportRejectionStatus=true and every returned selection was rejected. The preview rows include their original IDs and per-item rejections.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ManualImportResource"
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -4691,6 +4793,57 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/embeddedbookcover/{bookId}/{fileId}/{token}": {
+      "get": {
+        "tags": [
+          "EmbeddedBookCover"
+        ],
+        "parameters": [
+          {
+            "name": "bookId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cached artwork for the authorized current book file",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The current book file or its cached artwork was not found"
           }
         }
       }
@@ -7585,14 +7738,30 @@
           {
             "name": "term",
             "in": "query",
+            "description": "The title or name to search for. With series-books, supply the Hardcover series ID returned by series search.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Defaults to combined author and book search. Series search returns provider summaries. The series-books scope returns up to 50 ordered provider books.",
+            "schema": {
+              "type": "string",
+              "enum": ["all", "author", "book", "series", "series-books"]
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "The matching search results, or an empty list if no matches were found."
+          },
+          "400": {
+            "description": "The supplied search scope or series ID was invalid."
+          },
+          "503": {
+            "description": "Series search or its book lookup could not be completed with the configured provider."
           }
         }
       }
@@ -8232,6 +8401,36 @@
         }
       }
     },
+    "/api/v1/update/check": {
+      "post": {
+        "tags": [
+          "Update"
+        ],
+        "summary": "Check the official public stable release when discovery is enabled.",
+        "responses": {
+          "200": {
+            "description": "Discovery result",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicReleaseCheck"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicReleaseCheck"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicReleaseCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/update": {
       "get": {
         "tags": [
@@ -8689,6 +8888,11 @@
           },
           "ended": {
             "type": "boolean",
+            "readOnly": true
+          },
+          "hasMetadataRefresh": {
+            "type": "boolean",
+            "nullable": true,
             "readOnly": true
           },
           "authorName": {
@@ -9285,6 +9489,30 @@
           },
           "qualityCutoffNotMet": {
             "type": "boolean"
+          },
+          "unmappedReason": {
+            "type": "string",
+            "nullable": true,
+            "readOnly": true,
+            "description": "Reason the library scan held an unlinked file. Cleared after a successful link.",
+            "enum": [
+              "reviewRequired",
+              "noAcceptedWork",
+              "lowConfidence",
+              "existingFilePreferred",
+              "sameSizeAsExisting",
+              "competingEditions",
+              "readError",
+              "duplicateInScan",
+              "conflictingIdentity",
+              "importFailed",
+              "providerIdentityConflict",
+              "unverifiedEditionIdentifier",
+              "authorBibliographyUnavailable",
+              "authorIdentityConfirmationRequired",
+              "audiobookPartOmitted",
+              null
+            ]
           },
           "audioTags": {
             "$ref": "#/components/schemas/ParsedTrackInfo"
@@ -10348,6 +10576,23 @@
         ],
         "type": "string"
       },
+      "ErrorModel": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "content": {
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "Field": {
         "type": "object",
         "properties": {
@@ -11276,6 +11521,10 @@
             "items": {
               "$ref": "#/components/schemas/Rejection"
             },
+            "nullable": true
+          },
+          "selectionRejection": {
+            "type": "string",
             "nullable": true
           },
           "audioTags": {
@@ -13426,6 +13675,12 @@
           "packageUpdateMechanism": {
             "$ref": "#/components/schemas/UpdateMechanism"
           },
+          "updatesEnabled": {
+            "type": "boolean"
+          },
+          "publicReleaseDiscovery": {
+            "type": "boolean"
+          },
           "packageUpdateMechanismMessage": {
             "type": "string",
             "nullable": true
@@ -13683,6 +13938,40 @@
           "external",
           "apt",
           "docker"
+        ],
+        "type": "string"
+      },
+      "PublicReleaseCheck": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/PublicReleaseCheckStatus"
+          },
+          "installedVersion": {
+            "type": "string"
+          },
+          "latestVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "releaseNotesUrl": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicReleaseCheckStatus": {
+        "enum": [
+          "disabled",
+          "unavailable",
+          "upToDate",
+          "available"
         ],
         "type": "string"
       },

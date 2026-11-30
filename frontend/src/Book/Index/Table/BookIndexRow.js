@@ -91,6 +91,7 @@ class BookIndexRow extends Component {
       monitored,
       title,
       author,
+      canonicalId,
       titleSlug,
       releaseDate,
       added,
@@ -139,6 +140,7 @@ class BookIndexRow extends Component {
                 <VirtualTableSelectCell
                   inputClassName={styles.checkInput}
                   id={id}
+                  ariaLabel={author?.authorName ? `${title} (${author.authorName})` : title}
                   key={name}
                   isSelected={isSelected}
                   isDisabled={false}
@@ -168,6 +170,7 @@ class BookIndexRow extends Component {
                   )}
                 >
                   <BookNameLink
+                    canonicalId={canonicalId}
                     titleSlug={titleSlug}
                     title={title}
                   />
@@ -184,6 +187,7 @@ class BookIndexRow extends Component {
                   )}
                 >
                   <AuthorNameLink
+                    canonicalId={author.canonicalId}
                     titleSlug={author.titleSlug}
                     authorName={author.authorName}
                   />
@@ -252,7 +256,7 @@ class BookIndexRow extends Component {
                       }
 
                       const qpLabel = fs.qualityProfileName ? ` [${fs.qualityProfileName}]` : '';
-                      const fileCountLabel = fs.fileCount > 0 ? ` (${fs.fileCount} file${fs.fileCount !== 1 ? 's' : ''})` : '';
+                      const fileCountLabel = fs.fileCount > 0 ? ` (${fs.fileCount} file${fs.fileCount === 1 ? '' : 's'})` : '';
 
                       return (
                         <Label
@@ -410,6 +414,7 @@ BookIndexRow.propTypes = {
   authorId: PropTypes.number.isRequired,
   monitored: PropTypes.bool.isRequired,
   title: PropTypes.string.isRequired,
+  canonicalId: PropTypes.string,
   titleSlug: PropTypes.string.isRequired,
   author: PropTypes.object.isRequired,
   qualityProfile: PropTypes.object.isRequired,

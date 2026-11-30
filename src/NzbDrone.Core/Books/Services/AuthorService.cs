@@ -16,10 +16,13 @@ namespace NzbDrone.Core.Books
         Author GetAuthorByMetadataId(int authorMetadataId);
         List<Author> GetAuthors(IEnumerable<int> authorIds);
         Author AddAuthor(Author newAuthor, bool doRefresh);
+        void PublishAuthorAdded(int authorId, bool doRefresh);
         List<Author> AddAuthors(List<Author> newAuthors, bool doRefresh);
         Author FindById(string foreignAuthorId);
+        Author FindByRetiredId(int authorId);
         Author FindByTitleSlug(string titleSlug);
         Author FindByName(string title);
+        List<Author> GetAuthorsByCleanName(string cleanName);
         Author FindByNameInexact(string title);
         List<Author> GetCandidates(string title);
         List<Author> GetReportCandidates(string reportTitle);
@@ -35,6 +38,7 @@ namespace NzbDrone.Core.Books
         Dictionary<int, string> AllAuthorPaths();
         bool AuthorPathExists(string folder);
         void RemoveAddOptions(Author author);
+        void ClearAuthorCache();
     }
 
     public class AuthorService : IAuthorService
@@ -60,11 +64,16 @@ namespace NzbDrone.Core.Books
 
         public Author AddAuthor(Author newAuthor, bool doRefresh)
         {
-            _cache.Clear();
             _authorRepository.Insert(newAuthor);
-            _eventAggregator.PublishEvent(new AuthorAddedEvent(GetAuthor(newAuthor.Id), doRefresh));
+            PublishAuthorAdded(newAuthor.Id, doRefresh);
 
             return newAuthor;
+        }
+
+        public void PublishAuthorAdded(int authorId, bool doRefresh)
+        {
+            _cache.Clear();
+            _eventAggregator.PublishEvent(new AuthorAddedEvent(GetAuthor(authorId), doRefresh));
         }
 
         public List<Author> AddAuthors(List<Author> newAuthors, bool doRefresh)
@@ -83,15 +92,25 @@ namespace NzbDrone.Core.Books
 
         public void DeleteAuthor(int authorId, bool deleteFiles, bool addImportListExclusion = false)
         {
-            _cache.Clear();
             var author = _authorRepository.Get(authorId);
-            _authorRepository.Delete(authorId);
+            _authorRepository.DeleteWithFormatProfiles(authorId);
+            _cache.Clear();
             _eventAggregator.PublishEvent(new AuthorDeletedEvent(author, deleteFiles, addImportListExclusion));
         }
 
         public Author FindById(string foreignAuthorId)
         {
             return _authorRepository.FindById(foreignAuthorId);
+        }
+
+        public Author FindByRetiredId(int authorId)
+        {
+            return _authorRepository.FindByRetiredId(authorId);
+        }
+
+        public void ClearAuthorCache()
+        {
+            _cache.Clear();
         }
 
         public Author FindByTitleSlug(string titleSlug)
@@ -102,6 +121,11 @@ namespace NzbDrone.Core.Books
         public Author FindByName(string title)
         {
             return _authorRepository.FindByName(title.CleanAuthorName());
+        }
+
+        public List<Author> GetAuthorsByCleanName(string cleanName)
+        {
+            return _authorRepository.GetByCleanName(cleanName);
         }
 
         public List<Tuple<Func<Author, string, double>, string>> AuthorScoringFunctions(string title, string cleanTitle)
@@ -238,7 +262,26 @@ namespace NzbDrone.Core.Books
 
         public List<Author> GetAuthors(IEnumerable<int> authorIds)
         {
-            return _authorRepository.Get(authorIds).ToList();
+            // Issue #383: tolerate author ids whose rows no longer exist (e.g. deleted by the
+            // post-create refresh, see #204/#325). Resolve each id individually and skip the
+            // missing ones instead of letting BasicRepository.Get throw
+            // "Expected query to return N rows but returned 0" and abort the entire scan.
+            var authors = new List<Author>();
+
+            foreach (var authorId in authorIds.Distinct())
+            {
+                var author = _authorRepository.Find(authorId);
+
+                if (author == null)
+                {
+                    _logger.Warn("Author {AuthorId} no longer exists in the database; skipping it instead of aborting the scan (issue #383)", authorId);
+                    continue;
+                }
+
+                authors.Add(author);
+            }
+
+            return authors;
         }
 
         public void RemoveAddOptions(Author author)

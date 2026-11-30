@@ -1,3 +1,5 @@
+# Pull request template
+
 ## Summary
 
 Describe the problem this pull request solves and why it should land now.
@@ -19,10 +21,11 @@ Describe the problem this pull request solves and why it should land now.
 
 ## Metadata contract
 
-- [ ] Owning issue or epic linkage is present (`Fixes #...` or `Relates to #...`)
-- [ ] GitHub labels are applied: `type:*`, `area:*`, `priority:*`, `risk:*`
-- [ ] PR has an assignee
-- [ ] Candidate SHA is recorded in this PR body
+- Assignee:
+- Labels (type / area / priority / risk):
+- Base branch:
+- Base SHA:
+- Candidate SHA:
 
 ## Validation
 
@@ -55,9 +58,12 @@ State the main behavioral, migration, or operational risk and the rollback path.
 - Fixes #
 - Relates to #
 
-## Candidate SHA
+## Readiness checklist
 
-`<paste current HEAD SHA>`
+- [ ] Assignee is set
+- [ ] Labels include `type:*`, `area:*`, `priority:*`, and `risk:*`
+- [ ] Candidate SHA is current for the exact branch head
+- [ ] Rollback path is specific and actionable
 
 ## UI evidence
 

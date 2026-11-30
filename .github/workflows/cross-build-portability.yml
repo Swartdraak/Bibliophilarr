@@ -7,13 +7,6 @@ name: Cross-build portability
 # gate does not cover, (b) the direct Windows-desktop project restore/model
 # evaluation that reproduces the Rider/Coder failure mode, and (c) the RID
 # architecture-mapping validation (X64 -> x64, Arm64 -> arm64).
-#
-# main adaptation (vs develop, cde6d4132): main currently targets net8.0 with
-# SDK 8.0.x (develop moved to net10.0/10.0.x via #201). Until the .NET 10
-# framework migration lands on main, this portability gate runs on the
-# net8.0/SDK 8.0.x band so it is actually satisfiable on main heads. The RID
-# mapping property gate is band-independent (pure property inspection) and is
-# unchanged.
 
 on:
   pull_request:
@@ -44,9 +37,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
           global-json-file: global.json
 
       - name: Assert SDK matches global.json pin
@@ -56,9 +49,17 @@ jobs:
           selected=$(dotnet --version)
           echo "selected SDK: $selected"
           case "$selected" in
-            8.0.*) ;;
-            *) echo "SDK not 8.0.x" >&2; exit 1 ;;
+            10.0.*) ;;
+            *) echo "SDK not 10.0.x"; exit 1 ;;
           esac
+
+      - name: Provision Six Labors license
+        env:
+          SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
+        run: |
+          echo "$SIXLABORS_LICENSE_KEY" > "$RUNNER_TEMP/sixlabors.lic"
+          chmod 600 "$RUNNER_TEMP/sixlabors.lic"
+          echo "SIXLABORS_LICENSE_FILE=$RUNNER_TEMP/sixlabors.lic" >> "$GITHUB_ENV"
 
       - name: Restore portable solution (Posix)
         run: dotnet restore Bibliophilarr.sln -p:Platform=Posix
@@ -75,17 +76,10 @@ jobs:
         # The Windows app itself need not run; the project model must load.
         run: dotnet build NzbDrone/Bibliophilarr.csproj --no-restore -p:Platform=Posix
 
-      - name: Portable unit tests (POSIX-safe subset)
-        # Runs the same POSIX-safe fixture subset main's own
-        # "RID Core/Common Targeted" lane uses. The full Common suite is
-        # not portable: ProcessProviderFixture starts a dummy .NET app
-        # (requires a native SDK on the runner) and is excluded from
-        # main's RID lane for the same reason.
+      - name: Portable unit tests
         run: >-
           dotnet test NzbDrone.Common.Test/Bibliophilarr.Common.Test.csproj
           --configuration Release --no-build --verbosity minimal -p:Platform=Posix
-          --filter
-          'FullyQualifiedName~HttpClientFixture|FullyQualifiedName~RateLimitServiceFixture'
 
   windows:
     name: Windows (restore, Windows build, portable tests)
@@ -100,19 +94,47 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
           global-json-file: global.json
 
       - name: Assert SDK matches global.json pin
         run: dotnet --list-sdks
 
+      - name: Provision Six Labors license
+        env:
+          SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
+        shell: pwsh
+        run: |
+          $licPath = Join-Path $env:RUNNER_TEMP 'sixlabors.lic'
+          Set-Content -Path $licPath -Value $env:SIXLABORS_LICENSE_KEY -NoNewline
+          Write-Host "license file provisioned at: $licPath (exists=$([System.IO.File]::Exists($licPath)))"
+          # Keep the file on a path both PowerShell and the MSBuild process can
+          # resolve without any env-var propagation between steps.
+          Write-Host "SIXLABORS_LICENSE_FILE=$licPath" | Out-File -Append $env:GITHUB_ENV
+          Add-Content -Value "$licPath" -Path $env:GITHUB_PATH
+
       - name: Restore portable solution (Windows platform configuration)
         run: dotnet restore Bibliophilarr.sln -p:Platform=Windows
 
       - name: Build Windows configuration
-        run: dotnet build Bibliophilarr.sln --configuration Release --no-restore -p:Platform=Windows
+        # Windows lane: pass the literal license path as an MSBuild property.
+        # $env:RUNNER_TEMP is a runner-builtin (D:\a\_temp) that pwsh resolves
+        # inside this step; the same literal path is visible to MSBuild, so the
+        # property survives the native-shell -> MSBuild hop with no reliance on
+        # GITHUB_ENV cross-step propagation (which is not in the step's
+        # environment on this runner image). The Directory.Build.props
+        # SIXLABORS_LICENSE_FILE env-var mapping remains as the fallback for
+        # steps that DO receive the env var; explicit -p: always wins.
+        shell: pwsh
+        run: |
+          $lic = Join-Path $env:RUNNER_TEMP 'sixlabors.lic'
+          if (-not [System.IO.File]::Exists($lic)) {
+            throw "Six Labors license file missing at $lic - the provision step did not run"
+          }
+          Write-Host "license file exists at: $lic"
+          dotnet build Bibliophilarr.sln --configuration Release --no-restore -p:Platform=Windows "-p:SixLaborsLicenseFile=$lic"
 
       - name: Portable unit tests (Windows host)
         run: >-
@@ -139,9 +161,9 @@ jobs:
           uname -a
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
           global-json-file: global.json
 
       - name: Assert SDK matches global.json pin
@@ -149,6 +171,15 @@ jobs:
         run: |
           set -euo pipefail
           dotnet --list-sdks
+
+      - name: Provision Six Labors license
+        shell: bash
+        env:
+          SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
+        run: |
+          echo "$SIXLABORS_LICENSE_KEY" > "$RUNNER_TEMP/sixlabors.lic"
+          chmod 600 "$RUNNER_TEMP/sixlabors.lic"
+          echo "SIXLABORS_LICENSE_FILE=$RUNNER_TEMP/sixlabors.lic" >> "$GITHUB_ENV"
 
       - name: Restore portable solution (Posix)
         shell: bash
@@ -158,18 +189,11 @@ jobs:
         shell: bash
         run: dotnet build Bibliophilarr.sln --configuration Release --no-restore -p:Platform=Posix
 
-      - name: Portable unit tests (POSIX-safe subset)
-        # Runs the same POSIX-safe fixture subset main's own
-        # "RID Core/Common Targeted" lane uses. The full Common suite is
-        # not portable: ProcessProviderFixture starts a dummy .NET app
-        # (requires a native SDK on the runner) and is excluded from
-        # main's RID lane for the same reason.
+      - name: Portable unit tests
         shell: bash
         run: >-
           dotnet test NzbDrone.Common.Test/Bibliophilarr.Common.Test.csproj
           --configuration Release --no-build --verbosity minimal -p:Platform=Posix
-          --filter
-          'FullyQualifiedName~HttpClientFixture|FullyQualifiedName~RateLimitServiceFixture'
 
       - name: RID property validation (Apple Silicon arm64)
         # The #117 RID contract: Directory.Build.props maps X64 -> x64 and
@@ -186,10 +210,10 @@ jobs:
           probe_out=$(dotnet msbuild -v:quiet -nologo -getProperty:Architecture NzbDrone.Console/Bibliophilarr.Console.csproj -p:Platform=Posix 2>/dev/null || true)
           echo "MSBuild-evaluated Architecture: $probe_out"
           case "$probe_out" in
-            x64)   echo "derived RID: osx-x64" ;;
-            arm64) echo "derived RID: osx-arm64" ;;
+            x64)   echo "derived RID: osx-x64";  ;;
+            arm64) echo "derived RID: osx-arm64"; ;;
             *)
-              echo "unexpected Architecture: '$probe_out'" >&2
+              echo "unexpected Architecture: '$probe_out'"
               exit 1
               ;;
           esac
@@ -204,9 +228,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
           global-json-file: global.json
 
       - name: Validate Architecture property mapping
@@ -217,7 +241,7 @@ jobs:
         # no native execution is claimed.
         #
         # The mapping is encoded as an MSBuild <Choose>/<When> chain of the form:
-        #   <When Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64'">
+        #   <When Condition="'$(...)ProcessArchitecture)' == 'X64'">
         #     <PropertyGroup>
         #       <Architecture>x64</Architecture>
         #     </PropertyGroup>
@@ -229,13 +253,13 @@ jobs:
         run: |
           set -euo pipefail
           props=src/Directory.Build.props
-          test -f "$props" || { echo "src/Directory.Build.props not found" >&2; exit 1; }
+          test -f "$props" || { echo "src/Directory.Build.props not found"; exit 1; }
 
           check_pair() {
             local src="$1"
             local dst="$2"
             # The MSBuild Choose block is of the form:
-            #   <When Condition="'$([...]::ProcessArchitecture)' == 'X64'">
+            #   <When Condition="'$([...RuntimeInformation]::ProcessArchitecture)' == 'X64'">
             #       <PropertyGroup>
             #         <Architecture>x64</Architecture>
             #       </PropertyGroup>
@@ -245,11 +269,11 @@ jobs:
             # to any minor whitespace variation. The destination element is
             # matched literally.
             if ! grep -qE "ProcessArchitecture\)\)?'\s*==\s*'?${src}('|\")?'" "$props"; then
-              echo "MISSING RID mapping source marker: ${src} in $props" >&2
+              echo "MISSING RID mapping source marker: ${src} in $props"
               exit 1
             fi
             if ! grep -q "<Architecture>${dst}</Architecture>" "$props"; then
-              echo "MISSING RID mapping destination: ${dst} in $props" >&2
+              echo "MISSING RID mapping destination: ${dst} in $props"
               exit 1
             fi
             echo "verified RID mapping: ${src} -> ${dst}"

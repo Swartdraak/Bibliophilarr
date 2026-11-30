@@ -1,12 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net8.0</TargetFrameworks>
+    <TargetFrameworks>net10.0</TargetFrameworks>
     <NeutralLanguage>en</NeutralLanguage>
     <DefineConstants Condition="'$(RuntimeIdentifier)' == 'linux-musl-x64' or '$(RuntimeIdentifier)' == 'linux-musl-arm64'">ISMUSL</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="DryIoc.dll" />
+    <PackageReference Include="DryIoc.dll" ExcludeAssets="build" />
+    <PackageReference Include="DryIoc.Microsoft.DependencyInjection" />
     <PackageReference Include="IPAddressRange" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
 	<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
     <PackageReference Include="NLog.Extensions.Logging" />
@@ -14,13 +16,11 @@
     <PackageReference Include="NLog" />
     <PackageReference Include="SharpZipLib" />
     <PackageReference Include="System.IO.Abstractions" />
-    <PackageReference Include="System.Text.Json" />
     <PackageReference Include="System.ValueTuple" />
-    <PackageReference Include="System.Data.SQLite.Core" />
-    <PackageReference Include="System.Runtime.Loader" />
+    <PackageReference Include="System.Data.SQLite" />
+    <PackageReference Include="SourceGear.sqlite3.ext" />
     <PackageReference Include="System.Configuration.ConfigurationManager" />
     <PackageReference Include="System.ServiceProcess.ServiceController" />
-    <PackageReference Include="Microsoft.Win32.Registry" />
   </ItemGroup>
   <ItemGroup>
     <Compile Update="EnsureThat\Resources\ExceptionMessages.Designer.cs">
@@ -34,3 +34,4 @@
     </EmbeddedResource>
   </ItemGroup>
 </Project>
+

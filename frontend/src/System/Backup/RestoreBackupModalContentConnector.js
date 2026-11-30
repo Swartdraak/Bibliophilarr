@@ -1,13 +1,12 @@
 import { connect } from 'react-redux';
 import { createSelector } from 'reselect';
-import { restart, restoreBackup } from 'Store/Actions/systemActions';
+import { clearRestoreBackup, restart, restoreBackup } from 'Store/Actions/systemActions';
 import RestoreBackupModalContent from './RestoreBackupModalContent';
 
 function createMapStateToProps() {
   return createSelector(
     (state) => state.system.backups,
-    (state) => state.app.isRestarting,
-    (backups, isRestarting) => {
+    (backups) => {
       const {
         isRestoring,
         restoreError
@@ -15,8 +14,7 @@ function createMapStateToProps() {
 
       return {
         isRestoring,
-        restoreError,
-        isRestarting
+        restoreError
       };
     }
   );
@@ -24,12 +22,16 @@ function createMapStateToProps() {
 
 function createMapDispatchToProps(dispatch, props) {
   return {
+    onClearRestoreError() {
+      dispatch(clearRestoreBackup());
+    },
+
     onRestorePress(payload) {
       dispatch(restoreBackup(payload));
     },
 
     dispatchRestart() {
-      dispatch(restart());
+      dispatch(restart({ reloadOnRestart: true }));
     }
   };
 }

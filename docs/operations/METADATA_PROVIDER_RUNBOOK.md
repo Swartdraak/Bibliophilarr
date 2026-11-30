@@ -27,7 +27,27 @@ OpenLibrary-only migration notes:
 Check provider diagnostics first:
 
 - `GET /api/v1/metadata/providers/health`
+- `GET /api/v1/metadata/providers/health/basic`
 - `GET /api/v1/metadata/providers/telemetry`
+- `GET /api/v1/metadata/providers/telemetry/operations`
+
+The health endpoint and System diagnostics include fallback-only providers,
+such as Inventaire, even before their first request. The API sets
+`isFallbackOnly` and uses a priority of `0` for these rows. The WebUI shows
+their enabled state and book-search scope.
+
+For services used only in automatic import fallback, check basic health and
+the `fallback-search` operation. Operation counts distinguish matches,
+successful empty lists, null responses and failed requests. Disabled
+providers and requests skipped during cooldown do not add a call.
+The fallback rechecks cooldown immediately after each rate-limit wait.
+A successful request already in flight leaves an active cooldown in effect.
+
+Hardcover basic health reports the shared GraphQL retry deadline for direct
+lookups and fallback searches. Locally deferred requests use the active
+deadline. Upstream rate-limit counts reflect actual responses. Eligible
+providers can continue handling general searches during a hold. The saved
+bibliography remains available while an author refresh is deferred.
 
 Important counters:
 
@@ -84,7 +104,7 @@ Action at critical:
 1. Reduce blast radius by reordering providers:
    - Put most reliable provider first in `metadataProviderPriorityOrder`.
 2. Temporarily disable failing provider:
-   - `enableOpenLibraryProvider` or `enableInventaireProvider`.
+   - Use the [provider switches](#provider-emergency-disablement) for the service that is failing.
 3. Tighten timeout and retry settings:
    - Lower `metadataProviderTimeoutSeconds`.
    - Lower `metadataProviderRetryBudget` during sustained outage.
@@ -107,6 +127,20 @@ Use this checklist after metadata-provider config changes or incident recovery:
 5. Run a known book lookup and verify provider telemetry increments for GoogleBooks operation counters.
 
 ## Series metadata validation
+
+In **Add New**, choose **Series** to search Hardcover by series name. This
+scope sends one bounded search query and returns up to 20 provider summaries.
+Choose **View books** to browse up to 50 active books in order from one
+membership query. The normal Add Book action resolves the selected work and
+its editions. A successful empty response shows no matches. An unavailable
+response gives retry guidance. The default
+**Authors and books** scope continues to use the combined lookup. [Hardcover
+search operation](https://github.com/hardcoverapp/hardcover-sdk/blob/9e5b90f3e76ed16ff00973c2088fbe0917a86be6/shared/operations/queries/search.graphql)
+
+Hardcover author refresh continues with verified works if the optional series
+request fails. It preserves existing series links until the provider returns a
+complete membership response. The first verification request checks up to 500
+membership rows against the provider's aggregate count.
 
 Open Library can provide series information through search-document fields. Bibliophilarr maps these fields into
 book series links and author series during refresh.
@@ -142,8 +176,35 @@ SELECT
   (SELECT COUNT(*) FROM "SeriesBookLink") AS series_link_count;
 ```
 
-If both counts remain zero after refresh, treat this as a metadata ingestion defect and escalate to
-the metadata migration backlog.
+Use these totals to check whether the catalogue has any series data. For an
+individual author, compare the API's member links and positions with a known
+series from the provider. If the provider supplies matching series data and a
+successful refresh leaves the links missing, record the provider, author ID,
+and work IDs for investigation.
+
+## Incomplete author bibliographies
+
+Inspect the author refresh command and its provider log before starting another
+scan. A premature end to pagination can leave a refresh unsuccessful while
+existing author metadata remains available. Record the provider, the page offset,
+the number of distinct entries returned, and the reported total when the log
+includes them. An HTTP success on the last page does not establish that the
+provider returned the advertised bibliography.
+
+Check provider health for any active rate limit. Wait until the reported retry
+time before refreshing the affected author again. Check the author's work and
+series lists after the retry and use the Files view to verify that existing ebook
+and audiobook assignments are still present. Preserve the import holds while
+the provider response is incomplete or work identity is uncertain.
+
+## Shared bibliography credits
+
+Refresh a tracked Hardcover author whose provider bibliography credits them as an author of a work already owned by another tracked author. Compare `GET /api/v1/book?authorId=<id>` with `GET /api/v1/book?authorId=<id>&includeShared=true`. The second response also includes the shared canonical work with its original owner, work ID, editions and monitoring policy. Bibliography membership requires an explicit author credit.
+
+An Open Library author's refresh can add unclaimed Hardcover works after
+Bibliophilarr verifies both author identities. Each added work needs an explicit
+Hardcover author credit. The author's metadata profile still applies, and
+Open Library remains the source for the primary author record and series.
 
 ## Rename no-op diagnosis (forced rename)
 
@@ -237,6 +298,21 @@ Operator actions (safe for migration):
 4. Capture command and telemetry snapshots in `_artifacts/` and attach them to
    release-entry evidence before promoting.
 
+## Unmapped files held for author review
+
+Search the debug log for `Import hold LowConfidence` and the file path. The
+entry shows the proposed work and edition IDs, the matching distance and the
+threshold for automatically adding an author. Compare the proposed identity
+with the file before selecting the author manually.
+
+## Audiobook part holds
+
+`DuplicateInScan` indicates that another file occupied the same audiobook edition
+and part. An automatic retry requires an original track tag that confirms the
+stored part and a free slot in the selected edition. A later match or read
+failure leaves the occupied-part hold in Unmapped Files. System events and the
+task result report the failure from that scan.
+
 ## Conflict-resolution explainability triage
 
 Use this section when metadata merges pick unexpected winners and operators need
@@ -281,9 +357,15 @@ Escalation criteria:
 
 For emergency provider disablement, use the persisted metadata-provider configuration exposed in the UI and API:
 
+- `enableHardcoverFallback` maps to **Enable Hardcover Provider** and controls
+  Hardcover metadata requests.
 - `enableOpenLibraryProvider`
-- `enableGoogleBooksProvider`
-- `enableInventaireProvider`
+- `enableGoogleBooksProvider` and `enableGoogleBooksFallback` control the Google
+  Books provider and its separate import fallback. Turn both off to pause Google
+  Books metadata requests.
+- `enableInventaireFallback`
+
+The **Enable Inventaire** setting controls title and author fallback during automatic import. The configuration API still reads and writes `enableInventaireProvider` for compatibility with existing clients. That deprecated field has no effect on provider requests.
 
 ### Rollout Policy
 
@@ -315,6 +397,13 @@ For emergency provider disablement, use the persisted metadata-provider configur
 3. Run import-list sync and confirm no unresolved-ID book additions.
 4. Confirm API tests and targeted core fixtures pass in CI for metadata changes.
 5. Confirm no legacy Goodreads symbols are present in guarded source paths via release-entry gate output.
+
+The native integration suite uses the real provider adapters with local
+responses to verify Hardcover HTTP 401 fallback, Open Library results, and
+metadata settings after restart. Its minimum-length check verifies that
+a two-character search produces no provider traffic. Use the separate
+credentialed browser workflow for a live provider check.
+[Browser workflow](../../tests/browser/CATALOGUE.md)
 
 ## Removed legacy features
 

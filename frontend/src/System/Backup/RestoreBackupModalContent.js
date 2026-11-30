@@ -1,5 +1,8 @@
 import PropTypes from 'prop-types';
 import React, { Component } from 'react';
+import Alert from 'Components/Alert';
+import FormGroup from 'Components/Form/FormGroup';
+import FormLabel from 'Components/Form/FormLabel';
 import TextInput from 'Components/Form/TextInput';
 import Icon from 'Components/Icon';
 import Button from 'Components/Link/Button';
@@ -14,7 +17,7 @@ import styles from './RestoreBackupModalContent.css';
 
 function getErrorMessage(error) {
   if (!error || !error.responseJSON || !error.responseJSON.message) {
-    return 'Error restoring backup';
+    return translate('BackupRestoreFailed');
   }
 
   return error.responseJSON.message;
@@ -38,8 +41,7 @@ function getStepIconProps(isExecuting, hasExecuted, error) {
   if (error) {
     return {
       name: icons.FATAL,
-      kinds: kinds.DANGER,
-      title: getErrorMessage(error)
+      kind: kinds.DANGER
     };
   }
 
@@ -59,9 +61,7 @@ class RestoreBackupModalContent extends Component {
     this.state = {
       file: null,
       path: '',
-      isRestored: false,
-      isRestarted: false,
-      isReloading: false
+      isRestored: false
     };
   }
 
@@ -69,7 +69,6 @@ class RestoreBackupModalContent extends Component {
     const {
       isRestoring,
       restoreError,
-      isRestarting,
       dispatchRestart
     } = this.props;
 
@@ -78,25 +77,22 @@ class RestoreBackupModalContent extends Component {
         dispatchRestart();
       });
     }
-
-    if (prevProps.isRestarting && !isRestarting) {
-      this.setState({
-        isRestarted: true,
-        isReloading: true
-      }, () => {
-        location.reload();
-      });
-    }
   }
 
   //
   // Listeners
 
   onPathChange = ({ value, files }) => {
+    const { isRestoring, restoreError, onClearRestoreError } = this.props;
+
     this.setState({
       file: files[0],
       path: value
     });
+
+    if (!isRestoring && restoreError) {
+      onClearRestoreError();
+    }
   };
 
   onRestorePress = () => {
@@ -120,43 +116,54 @@ class RestoreBackupModalContent extends Component {
       name,
       isRestoring,
       restoreError,
-      isRestarting,
       onModalClose
     } = this.props;
 
     const {
       path,
-      isRestored,
-      isRestarted,
-      isReloading
+      isRestored
     } = this.state;
 
     const isRestoreDisabled = (
       (!id && !path) ||
       isRestoring ||
-      isRestarting ||
-      isReloading
+      isRestored
     );
 
     return (
       <ModalContent onModalClose={onModalClose}>
         <ModalHeader>
-          Restore Backup
+          {translate('RestoreBackup')}
         </ModalHeader>
 
         <ModalBody>
+          <Alert kind={kinds.WARNING}>
+            {translate('RestoreBackupDatabaseScope')}
+          </Alert>
+
           {
             !!id && translate('WouldYouLikeToRestoreBackup', { name })
           }
 
           {
             !id &&
-              <TextInput
-                type="file"
-                name="path"
-                value={path}
-                onChange={this.onPathChange}
-              />
+              <FormGroup>
+                <FormLabel name="restoreBackupFile">{translate('BackupFile')}</FormLabel>
+                <TextInput
+                  type="file"
+                  name="path"
+                  inputId="restoreBackupFile"
+                  value={path}
+                  onChange={this.onPathChange}
+                />
+              </FormGroup>
+          }
+
+          {
+            restoreError && !isRestoring &&
+              <Alert kind={kinds.DANGER} role="alert">
+                {getErrorMessage(restoreError)}
+              </Alert>
           }
 
           <div className={styles.steps}>
@@ -177,25 +184,12 @@ class RestoreBackupModalContent extends Component {
               <div className={styles.stepState}>
                 <Icon
                   size={20}
-                  {...getStepIconProps(isRestarting, isRestarted)}
+                  {...getStepIconProps(isRestored, false)}
                 />
               </div>
 
               <div>
                 {translate('Restart')}
-              </div>
-            </div>
-
-            <div className={styles.step}>
-              <div className={styles.stepState}>
-                <Icon
-                  size={20}
-                  {...getStepIconProps(isReloading, false)}
-                />
-              </div>
-
-              <div>
-                {translate('Reload')}
               </div>
             </div>
           </div>
@@ -207,7 +201,7 @@ class RestoreBackupModalContent extends Component {
           </div>
 
           <Button onPress={onModalClose}>
-            Cancel
+            {translate('Cancel')}
           </Button>
 
           <SpinnerButton
@@ -216,7 +210,7 @@ class RestoreBackupModalContent extends Component {
             isSpinning={isRestoring}
             onPress={this.onRestorePress}
           >
-            Restore
+            {translate('Restore')}
           </SpinnerButton>
         </ModalFooter>
       </ModalContent>
@@ -230,8 +224,8 @@ RestoreBackupModalContent.propTypes = {
   path: PropTypes.string,
   isRestoring: PropTypes.bool.isRequired,
   restoreError: PropTypes.object,
-  isRestarting: PropTypes.bool.isRequired,
   dispatchRestart: PropTypes.func.isRequired,
+  onClearRestoreError: PropTypes.func.isRequired,
   onRestorePress: PropTypes.func.isRequired,
   onModalClose: PropTypes.func.isRequired
 };

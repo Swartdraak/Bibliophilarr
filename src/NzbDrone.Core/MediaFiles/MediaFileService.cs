@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.IO.Abstractions;
 using System.Linq;
 using NLog;
 using NzbDrone.Common;
+using NzbDrone.Core.Books;
 using NzbDrone.Core.Books.Events;
 using NzbDrone.Core.Datastore.Events;
+using NzbDrone.Core.DecisionEngine;
+using NzbDrone.Core.MediaFiles.BookImport;
 using NzbDrone.Core.MediaFiles.Events;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.RootFolders;
@@ -18,6 +22,7 @@ namespace NzbDrone.Core.MediaFiles
         void AddMany(List<BookFile> bookFiles);
         void Update(BookFile bookFile);
         void Update(List<BookFile> bookFiles);
+        void UpdateScannedFileInfo(List<BookFile> bookFiles);
         void Delete(BookFile bookFile, DeleteMediaFileReason reason);
         void DeleteMany(List<BookFile> bookFiles, DeleteMediaFileReason reason);
         List<BookFile> GetFilesByAuthor(int authorId);
@@ -31,6 +36,10 @@ namespace NzbDrone.Core.MediaFiles
         List<BookFile> GetFilesWithBasePath(string path);
         List<BookFile> GetFileWithPath(List<string> path);
         BookFile GetFileWithPath(string path);
+        bool TryLinkUnmappedFile(BookFile file, Edition edition);
+        bool TryLinkUnmappedAudiobookPart(BookFile file, Edition edition);
+        void SetUnmappedReasons(List<BookFile> files);
+        bool TryRepairUnsupportedEditionLink(BookFile file, Edition edition);
         void UpdateMediaInfo(List<BookFile> bookFiles);
     }
 
@@ -59,8 +68,41 @@ namespace NzbDrone.Core.MediaFiles
 
         public void AddMany(List<BookFile> bookFiles)
         {
-            _mediaFileRepository.InsertMany(bookFiles);
-            foreach (var addedFile in bookFiles)
+            if (bookFiles == null || bookFiles.Count == 0)
+            {
+                return;
+            }
+
+            // Idempotency guard: skip any file whose Path is already present in the DB.
+            // A re-scan (RescanFolders) of a folder that already has imported files would
+            // otherwise attempt to re-insert the same Path and abort the whole scan with
+            // "UNIQUE constraint failed: BookFiles.Path" (issue #206).
+            var existingFiles = _mediaFileRepository.GetFileWithPath(bookFiles.Select(x => x.Path).ToList()) ?? new List<BookFile>();
+            var existingPaths = existingFiles
+                .Select(x => x.Path)
+                .ToHashSet(PathEqualityComparer.Instance);
+
+            var newFiles = bookFiles.Where(x => !existingPaths.Contains(x.Path)).ToList();
+
+            // De-duplicate the input list by Path so that duplicate entries in the
+            // caller's list do not cause a UNIQUE constraint violation on insert.
+            newFiles = newFiles
+                .GroupBy(x => x.Path, PathEqualityComparer.Instance)
+                .Select(g => g.First())
+                .ToList();
+
+            if (newFiles.Count < bookFiles.Count)
+            {
+                _logger.Debug("Skipping {0} book file(s) already present in the database during AddMany", bookFiles.Count - newFiles.Count);
+            }
+
+            if (newFiles.Count == 0)
+            {
+                return;
+            }
+
+            _mediaFileRepository.InsertMany(newFiles);
+            foreach (var addedFile in newFiles)
             {
                 _eventAggregator.PublishEvent(new BookFileAddedEvent(addedFile));
             }
@@ -71,9 +113,46 @@ namespace NzbDrone.Core.MediaFiles
             _mediaFileRepository.Update(bookFile);
         }
 
+        public bool TryLinkUnmappedFile(BookFile file, Edition edition)
+        {
+            return CompleteUnmappedLink(file, edition, _mediaFileRepository.TryLinkUnmappedFile(file, edition));
+        }
+
+        public bool TryLinkUnmappedAudiobookPart(BookFile file, Edition edition)
+        {
+            return CompleteUnmappedLink(file, edition, _mediaFileRepository.TryLinkUnmappedAudiobookPart(file, edition));
+        }
+
+        public void SetUnmappedReasons(List<BookFile> files)
+        {
+            _mediaFileRepository.SetUnmappedReasons(files);
+        }
+
+        public bool TryRepairUnsupportedEditionLink(BookFile file, Edition edition)
+        {
+            var previous = file.Edition?.Value;
+            var format = ImportFormat.ForPath(file.Path);
+            if (previous == null || previous.Id <= 0 || previous.Id == edition.Id ||
+                previous.BookId == 0 || previous.BookId != edition.BookId ||
+                !ImportFormat.NeedsDigitalEdition(previous) || !format.HasValue || ImportFormat.ForEdition(edition) != format ||
+                !_mediaFileRepository.TryRepairUnsupportedEditionLink(file, previous, edition))
+            {
+                return false;
+            }
+
+            file.EditionId = edition.Id;
+            file.Edition = edition;
+            return true;
+        }
+
         public void Update(List<BookFile> bookFiles)
         {
             _mediaFileRepository.UpdateMany(bookFiles);
+        }
+
+        public void UpdateScannedFileInfo(List<BookFile> bookFiles)
+        {
+            _mediaFileRepository.SetFields(bookFiles, file => file.Size, file => file.Modified, file => file.MediaInfo, file => file.Quality);
         }
 
         public void Delete(BookFile bookFile, DeleteMediaFileReason reason)
@@ -128,8 +207,7 @@ namespace NzbDrone.Core.MediaFiles
             if (filter == FilterFilesType.Known)
             {
                 unwanted = combined
-                    .Where(x => x.DiskFile.Length == x.DbFile.Size &&
-                           Math.Abs((x.DiskFile.LastWriteTimeUtc - x.DbFile.Modified.ToUniversalTime()).TotalSeconds) <= 1)
+                    .Where(x => HasUnchangedFileInfo(x.DiskFile, x.DbFile))
                     .Select(x => x.DiskFile)
                     .ToList();
                 _logger.Trace($"{unwanted.Count} unchanged existing files");
@@ -137,8 +215,7 @@ namespace NzbDrone.Core.MediaFiles
             else if (filter == FilterFilesType.Matched)
             {
                 unwanted = combined
-                    .Where(x => x.DiskFile.Length == x.DbFile.Size &&
-                           Math.Abs((x.DiskFile.LastWriteTimeUtc - x.DbFile.Modified.ToUniversalTime()).TotalSeconds) <= 1 &&
+                    .Where(x => HasUnchangedFileInfo(x.DiskFile, x.DbFile) &&
                            (x.DbFile.Edition == null || (x.DbFile.Edition.IsLoaded && x.DbFile.Edition.Value != null)))
                     .Select(x => x.DiskFile)
                     .ToList();
@@ -150,6 +227,37 @@ namespace NzbDrone.Core.MediaFiles
             }
 
             return files.Except(unwanted).ToList();
+        }
+
+        private static bool CompleteUnmappedLink(BookFile file, Edition edition, bool linked)
+        {
+            if (!linked)
+            {
+                return false;
+            }
+
+            file.EditionId = edition.Id;
+            file.Edition = edition;
+            file.UnmappedReason = null;
+            return true;
+        }
+
+        private static bool HasUnchangedFileInfo(IFileInfo diskFile, BookFile knownFile)
+        {
+            if (knownFile.UnmappedReason == LibraryImportHoldReason.ReadError)
+            {
+                return false;
+            }
+
+            try
+            {
+                return diskFile.Length == knownFile.Size &&
+                       Math.Abs((diskFile.LastWriteTimeUtc - knownFile.Modified.ToUniversalTime()).TotalSeconds) <= 1;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         public BookFile Get(int id)
@@ -222,6 +330,11 @@ namespace NzbDrone.Core.MediaFiles
 
         public void HandleAsync(BookDeletedEvent message)
         {
+            if (message.MediaAlreadyRemoved)
+            {
+                return;
+            }
+
             if (message.DeleteFiles)
             {
                 _mediaFileRepository.DeleteFilesByBook(message.Book.Id);

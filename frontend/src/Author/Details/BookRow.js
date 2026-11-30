@@ -72,6 +72,7 @@ class BookRow extends Component {
       formatStatuses,
       isSaving,
       authorMonitored,
+      canonicalId,
       titleSlug,
       bookFiles,
       indexerFlags,
@@ -132,6 +133,7 @@ class BookRow extends Component {
                   className={styles.title}
                 >
                   <BookTitleLink
+                    canonicalId={canonicalId}
                     titleSlug={titleSlug}
                     title={title}
                   />
@@ -241,7 +243,7 @@ class BookRow extends Component {
                       }
 
                       const qpLabel = fs.qualityProfileName ? ` [${fs.qualityProfileName}]` : '';
-                      const fileCountLabel = fs.fileCount > 0 ? ` (${fs.fileCount} file${fs.fileCount !== 1 ? 's' : ''})` : '';
+                      const fileCountLabel = fs.fileCount > 0 ? ` (${fs.fileCount} file${fs.fileCount === 1 ? '' : 's'})` : '';
 
                       return (
                         <Label
@@ -311,6 +313,7 @@ BookRow.propTypes = {
   ratings: PropTypes.object.isRequired,
   formatStatuses: PropTypes.arrayOf(PropTypes.object),
   indexerFlags: PropTypes.number.isRequired,
+  canonicalId: PropTypes.string,
   titleSlug: PropTypes.string.isRequired,
   isSaving: PropTypes.bool,
   authorMonitored: PropTypes.bool.isRequired,

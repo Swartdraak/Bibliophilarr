@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Bibliophilarr.Http;
+using Bibliophilarr.Http.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using NzbDrone.Common.EnvironmentInfo;
 using NzbDrone.Core.Update;
@@ -9,15 +12,24 @@ using NzbDrone.Core.Update.History;
 namespace Bibliophilarr.Api.V1.Update
 {
     [V1ApiController]
+    [ValidateApiWriteAntiforgery]
     public class UpdateController : Controller
     {
         private readonly IRecentUpdateProvider _recentUpdateProvider;
         private readonly IUpdateHistoryService _updateHistoryService;
+        private readonly IPublicReleaseDiscovery _publicReleaseDiscovery;
 
-        public UpdateController(IRecentUpdateProvider recentUpdateProvider, IUpdateHistoryService updateHistoryService)
+        public UpdateController(IRecentUpdateProvider recentUpdateProvider, IUpdateHistoryService updateHistoryService, IPublicReleaseDiscovery publicReleaseDiscovery)
         {
             _recentUpdateProvider = recentUpdateProvider;
             _updateHistoryService = updateHistoryService;
+            _publicReleaseDiscovery = publicReleaseDiscovery;
+        }
+
+        [HttpPost("check")]
+        public Task<PublicReleaseCheck> CheckPublicRelease(CancellationToken cancellationToken)
+        {
+            return _publicReleaseDiscovery.Check(BuildInfo.Version, cancellationToken);
         }
 
         [HttpGet]

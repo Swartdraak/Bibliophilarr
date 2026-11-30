@@ -1,7 +1,11 @@
 name: Bug Report
-description: 'Report a new bug, if you are not 100% certain this is a bug please go to our Discord first'
-labels: ['type:bug', 'area:backend', 'priority:medium', 'risk:medium']
+description: Report a reproducible Bibliophilarr bug
+labels: ['type:bug']
 body:
+- type: markdown
+  attributes:
+    value: |
+      For setup and usage questions, use [Bibliophilarr Discussions](https://github.com/Swartdraak/Bibliophilarr/discussions).
 - type: checkboxes
   attributes:
     label: Is there an existing issue for this?
@@ -32,32 +36,37 @@ body:
       4. See error...
   validations:
     required: false
-- type: textarea
+- type: dropdown
   attributes:
-    label: Scope
-    description: What is explicitly in scope for this issue?
-  validations:
-    required: false
-- type: textarea
-  attributes:
-    label: Out of scope
-    description: What is explicitly out of scope for this issue?
-  validations:
-    required: false
-- type: textarea
-  attributes:
-    label: Acceptance criteria
-    description: List objective criteria that define this issue as resolved.
+    label: Which area is affected?
+    description: Maintainers will translate this into the durable `area:*` tracking labels.
+    options:
+      - Metadata/providers
+      - API/backend
+      - Frontend/UI
+      - Import/download/file handling
+      - Build/CI/tooling
+      - Documentation
+      - Release/packaging
+      - Unknown / needs maintainer triage
   validations:
     required: true
-- type: textarea
+- type: dropdown
   attributes:
-    label: Dependencies and parent linkage
-    description: Related issues/PRs, blockers, and parent epic/program issue (if applicable).
-    placeholder: |
-      Related: #...
-      Depends on: #...
-      Parent epic/program: #...
+    label: Operational impact
+    description: Help maintainers assign the final priority and risk labels.
+    options:
+      - Release-blocking / data-loss / import corruption
+      - Major workflow breakage
+      - Moderate regression
+      - Minor issue / polish
+  validations:
+    required: true
+- type: input
+  attributes:
+    label: Related issue or epic (if known)
+    description: 'Example: #96 or #117'
+    placeholder: '#123'
   validations:
     required: false
 - type: textarea
@@ -66,7 +75,7 @@ body:
     description: |
       examples:
         - **OS**: Ubuntu 20.04
-        - **Bibliophilarr**: Bibliophilarr 0.1.0.432
+        - **Bibliophilarr**: Copy the version from System → Status, including any suffix.
         - **Docker Install**: Yes
         - **Using Reverse Proxy**: No
         - **Browser**: Firefox 90 (If UI related)
@@ -95,7 +104,7 @@ body:
   attributes:
     label: Trace Logs?
     description: |
-      Trace Logs — see [QUICKSTART.md Logging section](../../QUICKSTART.md#logging-and-diagnostics) for details on enabling trace-level logs.
+      Trace logs — see [QUICKSTART.md logging section](../../QUICKSTART.md#logging-and-diagnostics) for details on enabling trace-level logs.
       ***Generally speaking, all bug reports must have trace logs provided.***
       Tip: You can attach images or log files by clicking this area to highlight it and then dragging files in.
       Additionally, any additional info? Screenshots? References? Anything that will give us more context about the issue you are encountering!

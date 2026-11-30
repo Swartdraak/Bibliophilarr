@@ -89,6 +89,27 @@ namespace NzbDrone.Core.Test.MusicTests.AuthorRepositoryTests
             StoredModel.MetadataProfile.Should().NotBeNull();
         }
 
+        [Test]
+        public void should_find_quality_profiles_referenced_by_legacy_and_format_author_settings()
+        {
+            var author = Builder<Author>.CreateNew()
+                .With(x => x.QualityProfileId = 10)
+                .BuildNew();
+            Subject.Insert(author);
+
+            Mocker.Resolve<AuthorFormatProfileRepository>().Insert(new AuthorFormatProfile
+            {
+                AuthorId = author.Id,
+                FormatType = FormatType.Audiobook,
+                QualityProfileId = 20,
+                RootFolderPath = string.Empty
+            });
+
+            Subject.AuthorExistsWithQualityProfile(10).Should().BeTrue();
+            Subject.AuthorExistsWithQualityProfile(20).Should().BeTrue();
+            Subject.AuthorExistsWithQualityProfile(30).Should().BeFalse();
+        }
+
         [TestCase("The Black Eyed Peas")]
         [TestCase("The Black Keys")]
         public void should_find_author_in_db_by_name(string name)
@@ -108,6 +129,21 @@ namespace NzbDrone.Core.Test.MusicTests.AuthorRepositoryTests
 
             author.Should().NotBeNull();
             author.ForeignAuthorId.Should().Be("d5be5333-4171-427e-8e12-732087c6b78e");
+        }
+
+        [Test]
+        public void should_read_author_artwork_pages_by_local_id_with_joined_metadata()
+        {
+            GivenAuthors();
+
+            var first = _authorRepo.GetArtworkRetryPage(0, 1).Should().ContainSingle().Which;
+            var second = _authorRepo.GetArtworkRetryPage(first.Id, 1).Should().ContainSingle().Which;
+
+            first.AuthorMetadataId.Should().Be(first.Metadata.Value.Id);
+            second.AuthorMetadataId.Should().Be(second.Metadata.Value.Id);
+            first.Name.Should().Be("The Black Eyed Peas");
+            second.Name.Should().Be("The Black Keys");
+            _authorRepo.GetArtworkRetryPage(second.Id, 1).Should().BeEmpty();
         }
 
         [Test]

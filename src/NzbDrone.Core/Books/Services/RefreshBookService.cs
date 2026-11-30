@@ -8,10 +8,12 @@ using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Instrumentation.Extensions;
 using NzbDrone.Core.Books.Commands;
 using NzbDrone.Core.Books.Events;
+using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.History;
 using NzbDrone.Core.MediaCover;
 using NzbDrone.Core.MediaFiles;
+using NzbDrone.Core.MediaFiles.BookImport;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.MetadataSource;
@@ -42,6 +44,8 @@ namespace NzbDrone.Core.Books
         private readonly IEventAggregator _eventAggregator;
         private readonly ICheckIfBookShouldBeRefreshed _checkIfBookShouldBeRefreshed;
         private readonly IMapCoversToLocal _mediaCoverService;
+        private readonly IConfigService _configService;
+        private readonly ICommandResultReporter _commandResultReporter;
         private readonly Logger _logger;
         private readonly ConcurrentDictionary<string, DateTime> _pendingDeleteMisses = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
@@ -61,6 +65,8 @@ namespace NzbDrone.Core.Books
                                   IEventAggregator eventAggregator,
                                   ICheckIfBookShouldBeRefreshed checkIfBookShouldBeRefreshed,
                                   IMapCoversToLocal mediaCoverService,
+                                  IConfigService configService,
+                                  ICommandResultReporter commandResultReporter,
                                   Logger logger)
         : base(logger, authorMetadataService)
         {
@@ -76,6 +82,8 @@ namespace NzbDrone.Core.Books
             _eventAggregator = eventAggregator;
             _checkIfBookShouldBeRefreshed = checkIfBookShouldBeRefreshed;
             _mediaCoverService = mediaCoverService;
+            _configService = configService;
+            _commandResultReporter = commandResultReporter;
             _logger = logger;
         }
 
@@ -84,7 +92,11 @@ namespace NzbDrone.Core.Books
             try
             {
                 var tuple = _orchestrator.GetBookInfo(book.ForeignBookId);
-                var author = _orchestrator.GetAuthorInfo(tuple.Item1);
+                var verifiedAuthor = tuple.Item3?.FirstOrDefault(author => author != null && author.ForeignAuthorId == tuple.Item1 &&
+                    author.Name.IsNotNullOrWhiteSpace());
+                var author = verifiedAuthor == null
+                    ? _orchestrator.GetAuthorInfo(tuple.Item1)
+                    : new Author { Metadata = verifiedAuthor, AuthorMetadataId = book.AuthorMetadataId };
                 var newbook = tuple.Item2;
 
                 newbook.Author = author;
@@ -104,6 +116,20 @@ namespace NzbDrone.Core.Books
                              book.Title,
                              book.ForeignBookId);
             }
+            catch (MetadataProviderUnavailableException ex)
+            {
+                // A transient network/transport outage is NOT a signal that the provider
+                // removed this book. Re-throw so the caller skips the refresh entirely
+                // instead of interpreting null as "not found" (which would trigger
+                // destructive deletion when ShouldDelete is true — see issue #204 / #209).
+                _logger.Warn(ex,
+                    "Metadata provider unreachable for book '{0}' (id: {1}). " +
+                    "The book will be kept with existing metadata. " +
+                    "This is a transient network condition, not a removal.",
+                    book.Title,
+                    book.ForeignBookId);
+                throw;
+            }
 
             return null;
         }
@@ -116,7 +142,23 @@ namespace NzbDrone.Core.Books
 
             if (book == null)
             {
-                data = GetSkyhookData(local);
+                try
+                {
+                    data = GetSkyhookData(local);
+                }
+                catch (MetadataProviderUnavailableException ex)
+                {
+                    // Transient outage: return the local book as "found" so
+                    // RefreshEntityInfo does not interpret this as a not-found
+                    // and potentially delete the book (see #204 / #209).
+                    _logger.Warn(ex,
+                        "Metadata provider unreachable for book '{0}' (id: {1}). " +
+                        "Keeping existing metadata.",
+                        local.Title,
+                        local.ForeignBookId);
+                    result.Entity = local;
+                    return result;
+                }
 
                 if (data?.Books?.Value == null)
                 {
@@ -241,7 +283,8 @@ namespace NzbDrone.Core.Books
 
             remote.UseDbFieldsFrom(local);
 
-            if (local.Title != (remote.Title ?? "Unknown") ||
+            var effectiveTitle = local.ShouldPreserveTitle(remote) ? local.Title : (remote.Title ?? "Unknown");
+            if (local.Title != effectiveTitle ||
                 local.ForeignBookId != remote.ForeignBookId ||
                 local.AuthorMetadata.Value.ForeignAuthorId != remote.AuthorMetadata.Value.ForeignAuthorId)
             {
@@ -256,12 +299,6 @@ namespace NzbDrone.Core.Books
                 result = UpdateResult.None;
             }
 
-            // Force update and fetch covers if images have changed so that we can write them into tags
-            // if (remote.Images.Any() && !local.Images.SequenceEqual(remote.Images))
-            // {
-            //     _mediaCoverService.EnsureBookCovers(remote);
-            //     result = UpdateResult.UpdateTags;
-            // }
             local.UseMetadataFrom(remote);
 
             local.AuthorMetadataId = remote.AuthorMetadata.Value.Id;
@@ -272,12 +309,23 @@ namespace NzbDrone.Core.Books
 
         protected override UpdateResult MergeEntity(Book local, Book target, Book remote)
         {
-            _logger.Warn($"Book {local} was merged with {remote} because the original was a duplicate.");
-
-            // Update book ids for trackfiles
             var files = _mediaFileService.GetFilesByBook(local.Id);
-            files.ForEach(x => x.EditionId = target.Editions.Value.Single(e => e.Monitored).Id);
-            _mediaFileService.Update(files);
+            if (files.Count > 0)
+            {
+                var remoteIds = remote.Editions.Value.Select(edition => edition.ForeignEditionId).ToHashSet();
+                var targetEditions = target.Editions.Value.Where(edition => remoteIds.Contains(edition.ForeignEditionId)).ToList();
+                var moves = files.Select(file => (File: file, Target: ResolveMergeEdition(file, targetEditions))).ToList();
+                if (moves.Any(move => move.Target == null))
+                {
+                    _logger.Warn("Deferring duplicate book merge {0} into {1}: one or more linked editions lack an exact compatible target.", local.Id, target.Id);
+                    return UpdateResult.MergeDeferred;
+                }
+
+                moves.ForEach(move => move.File.EditionId = move.Target.Id);
+                _mediaFileService.Update(files);
+            }
+
+            _logger.Warn($"Book {local} was merged with {remote} because the original was a duplicate.");
 
             // Update book ids for history
             var items = _historyService.GetByBook(local.Id, null);
@@ -288,6 +336,29 @@ namespace NzbDrone.Core.Books
             _bookService.DeleteMany(new List<Book> { local });
 
             return UpdateResult.UpdateTags;
+        }
+
+        private static Edition ResolveMergeEdition(BookFile file, List<Edition> targetEditions)
+        {
+            var format = ImportFormat.ForPath(file.Path);
+            var source = file.Edition?.Value;
+            if (!format.HasValue || source == null || !source.MatchesFormat(format.Value) || !ImportFormat.IsCompatible(file.Path, source))
+            {
+                return null;
+            }
+
+            var candidates = targetEditions.Where(edition => edition.Id > 0 && edition.MatchesFormat(format.Value) &&
+                ImportFormat.IsCompatible(file.Path, edition) && HasMatchingEditionIdentifiers(source, edition)).Take(2).ToList();
+            return candidates.Count == 1 ? candidates[0] : null;
+        }
+
+        private static bool HasMatchingEditionIdentifiers(Edition source, Edition candidate)
+        {
+            var compareIsbn = source.Isbn13.IsNotNullOrWhiteSpace() && candidate.Isbn13.IsNotNullOrWhiteSpace();
+            var compareAsin = source.Asin.IsNotNullOrWhiteSpace() && candidate.Asin.IsNotNullOrWhiteSpace();
+            return (compareIsbn || compareAsin) &&
+                   (!compareIsbn || string.Equals(source.Isbn13, candidate.Isbn13, StringComparison.OrdinalIgnoreCase)) &&
+                   (!compareAsin || string.Equals(source.Asin, candidate.Asin, StringComparison.OrdinalIgnoreCase));
         }
 
         protected override Book GetEntityByForeignId(Book local)
@@ -316,6 +387,21 @@ namespace NzbDrone.Core.Books
             return _editionService.GetEditionsForRefresh(entity.Id, remoteChildren.Select(x => x.ForeignEditionId).ToList());
         }
 
+        protected override List<Edition> ReconcileRemoteChildren(Book local, List<Edition> candidates, List<Edition> localEditions)
+        {
+            if (!local.IsSupplementalBibliographyWork &&
+                (local.VerifiedOpenLibraryAuthorId == null ||
+                 CatalogueIdentityRepository.ParseLegacySource(CatalogueEntityKind.Author, local.AuthorMetadata?.Value?.ForeignAuthorId, null)?.Provider != "Hardcover"))
+            {
+                return candidates;
+            }
+
+            var foreignIds = localEditions.Where(edition => edition.BookId != local.Id)
+                .Select(edition => edition.ForeignEditionId).ToHashSet(StringComparer.Ordinal);
+            localEditions.RemoveAll(edition => edition.BookId != local.Id);
+            return candidates.Where(edition => !foreignIds.Contains(edition.ForeignEditionId)).ToList();
+        }
+
         protected override Tuple<Edition, List<Edition>> GetMatchingExistingChildren(List<Edition> existingChildren, Edition remote)
         {
             var existingChild = existingChildren.SingleOrDefault(x => x.ForeignEditionId == remote.ForeignEditionId);
@@ -330,10 +416,14 @@ namespace NzbDrone.Core.Books
 
         protected override void PrepareExistingChild(Edition local, Edition remote, Book entity)
         {
-            local.BookId = entity.Id;
-            local.Book = entity;
+            if (local.ShouldPreserveTitle(remote))
+            {
+                remote.Title = local.Title;
+            }
 
             remote.UseDbFieldsFrom(local);
+            remote.BookId = entity.Id;
+            remote.Book = entity;
         }
 
         protected override void AddChildren(List<Edition> children)
@@ -341,10 +431,36 @@ namespace NzbDrone.Core.Books
             // NOTE: Intentionally empty — children are added in RefreshChildren to control monitored status.
         }
 
-        private void MonitorSingleEdition(SortedChildren children)
+        private void MonitorEditions(SortedChildren children, List<Edition> remoteChildren)
         {
             children.Old.ForEach(x => x.Monitored = false);
-            var monitored = children.Future.Where(x => x.Monitored).ToList();
+            var dualFormat = _configService.EnableDualFormatTracking;
+            var groups = children.Future.GroupBy(edition => dualFormat ? GetMonitoringFormat(edition, remoteChildren) : null).ToList();
+
+            foreach (var group in groups)
+            {
+                MonitorSingleEdition(children, group.ToList());
+            }
+        }
+
+        private bool? GetMonitoringFormat(Edition edition, List<Edition> remoteChildren)
+        {
+            var currentFormat = edition.HasUntrackedFormat() ? (bool?)null : edition.IsEbook;
+            var remote = remoteChildren.Find(candidate => candidate.ForeignEditionId == edition.ForeignEditionId);
+            if (remote == null)
+            {
+                return currentFormat;
+            }
+
+            var remoteFormat = remote.HasUntrackedFormat() ? (bool?)null : remote.IsEbook;
+            return currentFormat == remoteFormat || RefreshEditionService.HasLinkedFileFormatConflict(edition, remote, _mediaFileService)
+                ? currentFormat
+                : remoteFormat;
+        }
+
+        private void MonitorSingleEdition(SortedChildren children, List<Edition> editions)
+        {
+            var monitored = editions.Where(x => x.Monitored).ToList();
 
             if (monitored.Count == 1)
             {
@@ -353,13 +469,7 @@ namespace NzbDrone.Core.Books
 
             if (monitored.Count == 0)
             {
-                monitored = children.Future;
-            }
-
-            if (monitored.Count == 0)
-            {
-                // there are no future children so nothing to do
-                return;
+                monitored = editions;
             }
 
             var toMonitor = monitored.OrderByDescending(x => x.Id > 0 ? _mediaFileService.GetFilesByEdition(x.Id).Count : 0)
@@ -373,13 +483,20 @@ namespace NzbDrone.Core.Books
             children.UpToDate = children.UpToDate.Except(extraToUpdate).ToList();
             children.Updated.AddRange(extraToUpdate);
 
-            Debug.Assert(!children.Future.Any() || children.Future.Count(x => x.Monitored) == 1, "one edition monitored");
+            Debug.Assert(editions.Count(x => x.Monitored) == 1, "one edition monitored in this format group");
         }
 
         protected override bool RefreshChildren(SortedChildren localChildren, List<Edition> remoteChildren, Author remoteData, bool forceChildRefresh, bool forceUpdateFileTags, DateTime? lastUpdate)
         {
-            // make sure only one of the releases ends up monitored
-            MonitorSingleEdition(localChildren);
+            // Providers may omit existing editions from a partial refresh.
+            // Keep the local editions that still carry file links or manual edits.
+            var retainedEditions = localChildren.Deleted.Where(edition =>
+                edition.ManualAdd || _mediaFileService.GetFilesByEdition(edition.Id).Any()).ToList();
+
+            localChildren.Deleted.RemoveAll(retainedEditions.Contains);
+            localChildren.UpToDate.AddRange(retainedEditions);
+
+            MonitorEditions(localChildren, remoteChildren);
 
             localChildren.All.ForEach(x => _logger.Trace($"release: {x} monitored: {x.Monitored}"));
 
@@ -437,7 +554,15 @@ namespace NzbDrone.Core.Books
                 return false;
             }
 
-            return RefreshBookInfo(book, data.Books, data, false);
+            var updated = RefreshBookInfo(book, data.Books, data, false);
+            var persisted = _bookService.FindById(book.ForeignBookId);
+
+            if (persisted?.Id == book.Id)
+            {
+                _mediaCoverService.EnsureBookCovers(persisted);
+            }
+
+            return updated;
         }
 
         public void Execute(BulkRefreshBookCommand message)
@@ -446,7 +571,15 @@ namespace NzbDrone.Core.Books
 
             foreach (var book in books)
             {
-                RefreshBookInfo(book);
+                try
+                {
+                    RefreshBookInfo(book);
+                }
+                catch (MetadataProviderUnavailableException)
+                {
+                    // The previous catalogue state remains usable while other works refresh.
+                    _commandResultReporter.Report(CommandResult.Unsuccessful);
+                }
             }
         }
 
@@ -455,6 +588,11 @@ namespace NzbDrone.Core.Books
             if (message.BookId.HasValue)
             {
                 var book = _bookService.GetBook(message.BookId.Value);
+                if (message.Trigger == CommandTrigger.Manual && _mediaCoverService.RecoverEmbeddedBookCover(book.Id))
+                {
+                    _logger.Info("Recovered artwork from an imported audiobook for book {0}", book.Id);
+                    _eventAggregator.PublishEvent(new BookUpdatedEvent(book));
+                }
 
                 RefreshBookInfo(book);
             }

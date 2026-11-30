@@ -5,6 +5,7 @@ import AuthorHistoryTable from 'Author/History/AuthorHistoryTable';
 import DeleteBookModal from 'Book/Delete/DeleteBookModal';
 import EditBookModalConnector from 'Book/Edit/EditBookModalConnector';
 import BookFileEditorTable from 'BookFile/Editor/BookFileEditorTable';
+import SelectInput from 'Components/Form/SelectInput';
 import IconButton from 'Components/Link/IconButton';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import PageContent from 'Components/Page/PageContent';
@@ -19,6 +20,7 @@ import InteractiveSearchFilterMenuConnector from 'InteractiveSearch/InteractiveS
 import InteractiveSearchTable from 'InteractiveSearch/InteractiveSearchTable';
 import OrganizePreviewModalConnector from 'Organize/OrganizePreviewModalConnector';
 import RetagPreviewModalConnector from 'Retag/RetagPreviewModalConnector';
+import cataloguePath from 'Utilities/cataloguePath';
 import translate from 'Utilities/String/translate';
 import BookDetailsHeaderConnector from './BookDetailsHeaderConnector';
 import styles from './BookDetails.css';
@@ -36,7 +38,8 @@ class BookDetails extends Component {
       isRetagModalOpen: false,
       isEditBookModalOpen: false,
       isDeleteBookModalOpen: false,
-      selectedTabIndex: 0
+      selectedTabIndex: 0,
+      searchFormat: ''
     };
   }
 
@@ -82,6 +85,10 @@ class BookDetails extends Component {
     this.setState({ selectedTabIndex: index });
   };
 
+  onSearchFormatChange = ({ value }) => {
+    this.setState({ searchFormat: value });
+  };
+
   //
   // Render
 
@@ -112,7 +119,8 @@ class BookDetails extends Component {
       isRetagModalOpen,
       isEditBookModalOpen,
       isDeleteBookModalOpen,
-      selectedTabIndex
+      selectedTabIndex,
+      searchFormat
     } = this.state;
 
     return (
@@ -171,7 +179,7 @@ class BookDetails extends Component {
         <PageContentBody innerClassName={styles.innerContentBody}>
           <SwipeHeaderConnector
             className={styles.header}
-            nextLink={`/book/${nextBook.titleSlug}`}
+            nextLink={cataloguePath('book', nextBook)}
             nextComponent={(width) => (
               <BookDetailsHeaderConnector
                 bookId={nextBook.id}
@@ -179,7 +187,7 @@ class BookDetails extends Component {
                 width={width}
               />
             )}
-            prevLink={`/book/${previousBook.titleSlug}`}
+            prevLink={cataloguePath('book', previousBook)}
             prevComponent={(width) => (
               <BookDetailsHeaderConnector
                 bookId={previousBook.id}
@@ -201,7 +209,7 @@ class BookDetails extends Component {
                 name={icons.ARROW_LEFT}
                 size={30}
                 title={translate('GoToInterp', [previousBook.title])}
-                to={`/book/${previousBook.titleSlug}`}
+                to={cataloguePath('book', previousBook)}
               />
 
               <IconButton
@@ -209,7 +217,7 @@ class BookDetails extends Component {
                 name={icons.ARROW_UP}
                 size={30}
                 title={translate('GoToInterp', [author.authorName])}
-                to={`/author/${author.titleSlug}`}
+                to={cataloguePath('author', author)}
               />
 
               <IconButton
@@ -217,7 +225,7 @@ class BookDetails extends Component {
                 name={icons.ARROW_RIGHT}
                 size={30}
                 title={translate('GoToInterp', [nextBook.title])}
-                to={`/book/${nextBook.titleSlug}`}
+                to={cataloguePath('book', nextBook)}
               />
             </div>
           </SwipeHeaderConnector>
@@ -279,7 +287,21 @@ class BookDetails extends Component {
               </TabPanel>
 
               <TabPanel>
+                <label>
+                  {translate('SearchFormat')}
+                  <SelectInput
+                    name="searchFormat"
+                    value={searchFormat}
+                    values={[
+                      { key: '', value: translate('All') },
+                      { key: 'ebook', value: translate('Ebook') },
+                      { key: 'audiobook', value: translate('Audiobook') }
+                    ]}
+                    onChange={this.onSearchFormatChange}
+                  />
+                </label>
                 <InteractiveSearchTable
+                  {...(searchFormat && { formatType: searchFormat })}
                   bookId={id}
                   type="book"
                 />
@@ -319,7 +341,7 @@ class BookDetails extends Component {
           <DeleteBookModal
             isOpen={isDeleteBookModalOpen}
             bookId={id}
-            authorSlug={author.titleSlug}
+            authorPath={cataloguePath('author', author)}
             onModalClose={this.onDeleteBookModalClose}
           />
 

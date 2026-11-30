@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Abstractions;
+using System.Linq;
 using System.Net;
 using NLog;
 using NzbDrone.Common.Disk;
@@ -19,6 +23,8 @@ namespace NzbDrone.Core.MediaFiles
     {
         void DeleteTrackFile(Author author, BookFile bookFile);
         void DeleteTrackFile(BookFile bookFile, string subfolder = "");
+        void DeleteFilesForExplicitBookRemoval(int bookId);
+        void ValidateLibraryFolderRemoval(Author author);
     }
 
     public class MediaFileDeletionService : IDeleteMediaFiles,
@@ -30,6 +36,7 @@ namespace NzbDrone.Core.MediaFiles
         private readonly IDiskProvider _diskProvider;
         private readonly IRecycleBinProvider _recycleBinProvider;
         private readonly IMediaFileService _mediaFileService;
+        private readonly IMediaFileRepository _mediaFileRepository;
         private readonly IAuthorService _authorService;
         private readonly IConfigService _configService;
         private readonly IEventAggregator _eventAggregator;
@@ -40,6 +47,7 @@ namespace NzbDrone.Core.MediaFiles
         public MediaFileDeletionService(IDiskProvider diskProvider,
                                         IRecycleBinProvider recycleBinProvider,
                                         IMediaFileService mediaFileService,
+                                        IMediaFileRepository mediaFileRepository,
                                         IAuthorService authorService,
                                         IConfigService configService,
                                         IEventAggregator eventAggregator,
@@ -50,6 +58,7 @@ namespace NzbDrone.Core.MediaFiles
             _diskProvider = diskProvider;
             _recycleBinProvider = recycleBinProvider;
             _mediaFileService = mediaFileService;
+            _mediaFileRepository = mediaFileRepository;
             _authorService = authorService;
             _configService = configService;
             _eventAggregator = eventAggregator;
@@ -115,9 +124,148 @@ namespace NzbDrone.Core.MediaFiles
             _eventAggregator.PublishEvent(new DeleteCompletedEvent());
         }
 
-        private void DeleteFile(BookFile bookFile, string subfolder = "")
+        public void DeleteFilesForExplicitBookRemoval(int bookId)
         {
-            var rootFolder = _rootFolderService.GetBestRootFolder(bookFile.Path);
+            var files = _mediaFileService.GetFilesByBook(bookId);
+            var selectedIds = files.Select(file => file.Id).ToHashSet();
+            var targets = files.OrderBy(file => file.Id).Select(file => (File: file, Root: GetBookFileRoot(file.Path))).ToList();
+            var calibreRecords = targets.Where(target => target.Root.IsCalibreLibrary)
+                .GroupBy(target => (target.Root.Id, target.File.CalibreId)).ToList();
+
+            // A Calibre deletion removes the entire record, including formats held by another work.
+            foreach (var record in calibreRecords)
+            {
+                ValidateCalibreOwnership(record.First().Root, record.Key.CalibreId, selectedIds);
+            }
+
+            foreach (var target in targets)
+            {
+                ConfirmFileUnchanged(bookId, target.File, target.Root);
+            }
+
+            foreach (var target in targets.Where(target => !target.Root.IsCalibreLibrary))
+            {
+                var root = ConfirmFileUnchanged(bookId, target.File, target.Root);
+                if (!_diskProvider.FileExists(target.File.Path))
+                {
+                    throw MissingBookFile();
+                }
+
+                DeleteFile(target.File, rootFolder: root);
+                RemoveDeletedFileRecord(target.File);
+            }
+
+            foreach (var record in calibreRecords)
+            {
+                var first = record.First();
+                var root = ConfirmFileUnchanged(bookId, first.File, first.Root);
+                ValidateCalibreOwnership(root, record.Key.CalibreId, selectedIds);
+                foreach (var target in record.Skip(1))
+                {
+                    ConfirmFileUnchanged(bookId, target.File, target.Root);
+                }
+
+                DeleteFile(first.File, rootFolder: root);
+                foreach (var target in record)
+                {
+                    RemoveDeletedFileRecord(target.File);
+                }
+            }
+        }
+
+        private RootFolder GetBookFileRoot(string path)
+        {
+            var root = !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) &&
+                       !path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(part => part is "." or "..")
+                ? _rootFolderService.GetBestRootFolder(path)
+                : null;
+            if (root == null || !root.Path.IsParentPath(path) || !_diskProvider.FolderExists(root.Path))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "A book file is outside an available registered root. Refresh before trying again.");
+            }
+
+            // Explicitly configured aliases are allowed. Reject links encountered below that root.
+            for (var parent = Path.GetDirectoryName(path); !parent.PathEquals(root.Path); parent = Path.GetDirectoryName(parent))
+            {
+                RejectLinkedBookPath(_diskProvider.GetDirectoryInfo(parent));
+            }
+
+            return root;
+        }
+
+        private static void RejectLinkedBookPath(IFileSystemInfo path)
+        {
+            if (path.LinkTarget != null || (path.Exists && (path.Attributes & FileAttributes.ReparsePoint) != 0))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "A book file or its parent is linked below the registered root. Review the file location before trying again.");
+            }
+        }
+
+        private RootFolder ConfirmFileUnchanged(int bookId, BookFile file, RootFolder expectedRoot)
+        {
+            var root = GetBookFileRoot(file.Path);
+            var current = _mediaFileService.GetFileWithPath(file.Path);
+            if (root.Id != expectedRoot.Id || !root.Path.PathEquals(expectedRoot.Path) || root.IsCalibreLibrary != expectedRoot.IsCalibreLibrary ||
+                (root.IsCalibreLibrary && !SameCalibreLibrary(root.CalibreSettings, expectedRoot.CalibreSettings)) ||
+                current?.Id != file.Id || current.EditionId != file.EditionId ||
+                current.Edition?.Value?.BookId != bookId || current.CalibreId != file.CalibreId ||
+                current.Size != file.Size || current.Modified != file.Modified)
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "A book file changed during deletion. Refresh before trying again.");
+            }
+
+            var onDisk = _diskProvider.GetFileInfo(file.Path);
+            RejectLinkedBookPath(onDisk);
+            if (!root.IsCalibreLibrary && !onDisk.Exists)
+            {
+                throw MissingBookFile();
+            }
+
+            if (onDisk.Exists && (onDisk.Length != file.Size || Math.Abs((onDisk.LastWriteTimeUtc - file.Modified).TotalSeconds) > 1))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "A book file on disk changed. Rescan it before trying again.");
+            }
+
+            return root;
+        }
+
+        private static NzbDroneClientException MissingBookFile()
+        {
+            return new NzbDroneClientException(HttpStatusCode.Conflict, "A tracked book file is unavailable. Restore access or rescan the library before trying again.");
+        }
+
+        private static bool SameCalibreLibrary(CalibreSettings current, CalibreSettings expected)
+        {
+            return current != null && expected != null &&
+                   (current.Host, current.Port, current.UseSsl, current.UrlBase, current.Library, current.Username) ==
+                   (expected.Host, expected.Port, expected.UseSsl, expected.UrlBase, expected.Library, expected.Username);
+        }
+
+        private void ValidateCalibreOwnership(RootFolder root, int calibreId, HashSet<int> selectedIds)
+        {
+            if (root.CalibreSettings == null || calibreId <= 0 ||
+                _mediaFileService.GetFilesWithBasePath(root.Path).Any(file => file.CalibreId == calibreId && !selectedIds.Contains(file.Id)))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "Could not verify that the Calibre record belongs only to this book.");
+            }
+        }
+
+        private void RemoveDeletedFileRecord(BookFile file)
+        {
+            if (_diskProvider.FileExists(file.Path))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.InternalServerError, "Unable to delete book file");
+            }
+
+            if (!_mediaFileRepository.DeleteMatchingFile(file))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "A book file changed during deletion. Refresh before trying again.");
+            }
+        }
+
+        private void DeleteFile(BookFile bookFile, string subfolder = "", RootFolder rootFolder = null)
+        {
+            rootFolder ??= _rootFolderService.GetBestRootFolder(bookFile.Path);
             var isCalibre = rootFolder.IsCalibreLibrary && rootFolder.CalibreSettings != null;
 
             try
@@ -138,6 +286,89 @@ namespace NzbDrone.Core.MediaFiles
             }
         }
 
+        public void ValidateLibraryFolderRemoval(Author author)
+        {
+            VerifyRemovalPath(author);
+        }
+
+        private RootFolder VerifyRemovalPath(Author author)
+        {
+            var path = author.Path;
+            var root = !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) &&
+                       !path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(part => part is "." or "..")
+                ? _rootFolderService.GetBestRootFolder(path)
+                : null;
+            if (root == null || !root.Path.IsParentPath(path))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "The author folder is outside a registered root. Review the author location before trying again.");
+            }
+
+            if (root.IsCalibreLibrary)
+            {
+                if (root.CalibreSettings == null)
+                {
+                    throw new NzbDroneClientException(HttpStatusCode.Conflict, "The author folder's Calibre library is unavailable. Check its settings before trying again.");
+                }
+
+                return root;
+            }
+
+            if (!_diskProvider.FolderExists(root.Path))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "The author folder's registered root is unavailable. Restore access before trying again.");
+            }
+
+            if (_rootFolderService.All().Any(other => path.IsParentPath(other.Path)) ||
+                _authorService.AllAuthorPaths().Any(other => other.Key != author.Id &&
+                    (path.PathEquals(other.Value) || path.IsParentPath(other.Value))))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "The author folder overlaps another author or registered root. Review its location before trying again.");
+            }
+
+            try
+            {
+                // The registered root itself may be an intentionally configured alias.
+                for (var current = Path.TrimEndingDirectorySeparator(path); !current.PathEquals(root.Path); current = Path.GetDirectoryName(current))
+                {
+                    RejectLinkedRemovalPath(_diskProvider.GetDirectoryInfo(current));
+                }
+
+                // The legacy recycle operation is recursive. Inspect each child before walking into it.
+                var directory = _diskProvider.GetDirectoryInfo(path);
+                if (directory.Exists)
+                {
+                    var pending = new Stack<IDirectoryInfo>();
+                    pending.Push(directory);
+                    var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
+                    while (pending.TryPop(out var current))
+                    {
+                        foreach (var child in current.EnumerateFileSystemInfos("*", options))
+                        {
+                            RejectLinkedRemovalPath(child);
+                            if (child is IDirectoryInfo childDirectory)
+                            {
+                                pending.Push(childDirectory);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "The author folder could not be checked. Restore access before trying again.");
+            }
+
+            return root;
+        }
+
+        private static void RejectLinkedRemovalPath(IFileSystemInfo path)
+        {
+            if (path.LinkTarget != null || (path.Exists && (path.Attributes & FileAttributes.ReparsePoint) != 0))
+            {
+                throw new NzbDroneClientException(HttpStatusCode.Conflict, "A linked path was found below the registered root. Review the author folder before trying again.");
+            }
+        }
+
         [EventHandleOrder(EventHandleOrder.First)]
         public void Handle(AuthorDeletedEvent message)
         {
@@ -146,7 +377,7 @@ namespace NzbDrone.Core.MediaFiles
                 var author = message.Author;
 
                 var rootFolder = _rootFolderService.GetBestRootFolder(message.Author.Path);
-                var isCalibre = rootFolder.IsCalibreLibrary && rootFolder.CalibreSettings != null;
+                var isCalibre = rootFolder?.IsCalibreLibrary == true && rootFolder.CalibreSettings != null;
 
                 if (isCalibre)
                 {
@@ -159,50 +390,36 @@ namespace NzbDrone.Core.MediaFiles
 
         public void HandleAsync(AuthorDeletedEvent message)
         {
-            if (message.DeleteFiles)
+            if (!message.DeleteFiles)
             {
-                var author = message.Author;
+                return;
+            }
 
-                var rootFolder = _rootFolderService.GetBestRootFolder(message.Author.Path);
-                var isCalibre = rootFolder.IsCalibreLibrary && rootFolder.CalibreSettings != null;
+            RootFolder root;
+            try
+            {
+                root = VerifyRemovalPath(message.Author);
+            }
+            catch (NzbDroneClientException exception)
+            {
+                _logger.Warn("Skipped deleting author folder after catalogue removal: {0}", exception.Message);
+                return;
+            }
 
-                if (!isCalibre)
+            if (!root.IsCalibreLibrary)
+            {
+                if (_diskProvider.FolderExists(message.Author.Path))
                 {
-                    var allAuthors = _authorService.AllAuthorPaths();
-
-                    foreach (var s in allAuthors)
-                    {
-                        if (s.Key == author.Id)
-                        {
-                            continue;
-                        }
-
-                        if (author.Path.IsParentPath(s.Value))
-                        {
-                            _logger.Error("Author path: '{0}' is a parent of another author, not deleting files.", author.Path);
-                            return;
-                        }
-
-                        if (author.Path.PathEquals(s.Value))
-                        {
-                            _logger.Error("Author path: '{0}' is the same as another author, not deleting files.", author.Path);
-                            return;
-                        }
-                    }
-
-                    if (_diskProvider.FolderExists(message.Author.Path))
-                    {
-                        _recycleBinProvider.DeleteFolder(message.Author.Path);
-                    }
-
-                    _eventAggregator.PublishEvent(new DeleteCompletedEvent());
+                    _recycleBinProvider.DeleteFolder(message.Author.Path);
                 }
+
+                _eventAggregator.PublishEvent(new DeleteCompletedEvent());
             }
         }
 
         public void HandleAsync(BookDeletedEvent message)
         {
-            if (message.DeleteFiles)
+            if (message.DeleteFiles && !message.MediaAlreadyRemoved)
             {
                 var files = _mediaFileService.GetFilesByBook(message.Book.Id);
                 foreach (var file in files)

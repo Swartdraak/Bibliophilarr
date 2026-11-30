@@ -76,10 +76,6 @@ namespace NzbDrone.Mono.Disk
         {
         }
 
-        public override void SetEveryonePermissions(string filename)
-        {
-        }
-
         public override void SetFilePermissions(string path, string mask, string group)
         {
             var permissions = NativeConvert.FromOctalPermissionString(mask);
@@ -397,8 +393,8 @@ namespace NzbDrone.Mono.Disk
                             srcStream.Position = srcInfo.Length - checkLength;
                             dstStream.Position = dstInfo.Length - checkLength;
 
-                            srcStream.Read(srcData, 0, checkLength);
-                            dstStream.Read(dstData, 0, checkLength);
+                            srcStream.ReadExactly(srcData.AsSpan(0, checkLength));
+                            dstStream.ReadExactly(dstData.AsSpan(0, checkLength));
                         }
 
                         for (var i = 0; i < checkLength; i++)

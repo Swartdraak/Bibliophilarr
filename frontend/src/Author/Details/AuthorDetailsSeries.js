@@ -4,13 +4,16 @@ import React, { Component } from 'react';
 import Icon from 'Components/Icon';
 import IconButton from 'Components/Link/IconButton';
 import Link from 'Components/Link/Link';
+import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
 import MonitorToggleButton from 'Components/MonitorToggleButton';
 import Table from 'Components/Table/Table';
 import TableBody from 'Components/Table/TableBody';
 import { icons, sortDirections } from 'Helpers/Props';
+import cataloguePath from 'Utilities/cataloguePath';
 import translate from 'Utilities/String/translate';
 import getToggledRange from 'Utilities/Table/getToggledRange';
 import BookRowConnector from './BookRowConnector';
+import SeriesRepresentativeCover from './SeriesRepresentativeCover';
 import styles from './AuthorDetailsSeries.css';
 
 class AuthorDetailsSeries extends Component {
@@ -56,7 +59,7 @@ class AuthorDetailsSeries extends Component {
   }
 
   isSeriesMonitored(series) {
-    return series.items.every((book) => book.monitored);
+    return (series.seriesBooks ?? series.items).every((book) => book.monitored);
   }
 
   isSeriesSaving(series) {
@@ -93,10 +96,14 @@ class AuthorDetailsSeries extends Component {
     this.props.onMonitorBookPress(_.uniq(bookIds), monitored);
   };
 
-  onMonitorSeriesPress = (monitored, { shiftKey }) => {
-    const bookIds = this.props.items.map((book) => book.id);
+  onMonitorSeriesPress = (monitored) => {
+    const bookIds = (this.props.seriesBooks ?? this.props.items).map((book) => book.id);
 
     this.props.onMonitorBookPress(_.uniq(bookIds), monitored);
+  };
+
+  onSearchPress = () => {
+    this.props.onSearchPress(this.props.searchBookIds);
   };
 
   //
@@ -105,6 +112,7 @@ class AuthorDetailsSeries extends Component {
   render() {
     const {
       label,
+      canonicalId,
       items,
       positionMap,
       columns,
@@ -114,7 +122,12 @@ class AuthorDetailsSeries extends Component {
       onSortPress,
       isSmallScreen,
       onTableOptionChange,
-      authorMonitored
+      authorMonitored,
+      searchBookIds,
+      seriesBooks,
+      formatActions,
+      representativeCovers,
+      isSearching
     } = this.props;
 
     return (
@@ -125,10 +138,25 @@ class AuthorDetailsSeries extends Component {
           <MonitorToggleButton
             size={24}
             monitored={this.isSeriesMonitored(this.props)}
-            isDisabled={!authorMonitored}
+            isDisabled={!authorMonitored || seriesBooks?.length === 0}
             isSaving={this.isSeriesSaving(this.props)}
             onPress={this.onMonitorSeriesPress}
           />
+
+          <SpinnerIconButton
+            className={styles.actionButton}
+            name={icons.SEARCH}
+            size={20}
+            title={translate('SearchMissingSeriesBooks')}
+            isDisabled={!searchBookIds.length}
+            isSpinning={isSearching}
+            onPress={this.onSearchPress}
+          />
+
+          {
+            canonicalId &&
+              <Link to={cataloguePath('series', { canonicalId })}>{translate('OpenCatalogueSeries')}</Link>
+          }
 
           <Link
             className={styles.expandButton}
@@ -136,6 +164,10 @@ class AuthorDetailsSeries extends Component {
           >
             <div className={styles.header}>
               <div className={styles.left}>
+                <SeriesRepresentativeCover
+                  covers={representativeCovers}
+                  className={styles.seriesCover}
+                />
                 {
                   <div>
                     <span className={styles.bookTypeLabel}>
@@ -165,6 +197,8 @@ class AuthorDetailsSeries extends Component {
             </div>
           </Link>
         </div>
+
+        {formatActions}
 
         <div>
           {
@@ -215,6 +249,11 @@ AuthorDetailsSeries.propTypes = {
   id: PropTypes.number.isRequired,
   authorId: PropTypes.number.isRequired,
   label: PropTypes.string.isRequired,
+  canonicalId: PropTypes.string,
+  representativeCovers: PropTypes.arrayOf(PropTypes.shape({
+    bookTitle: PropTypes.string.isRequired,
+    url: PropTypes.string.isRequired
+  })),
   sortKey: PropTypes.string,
   sortDirection: PropTypes.oneOf(sortDirections.all),
   items: PropTypes.arrayOf(PropTypes.object).isRequired,
@@ -227,7 +266,12 @@ AuthorDetailsSeries.propTypes = {
   onSortPress: PropTypes.func.isRequired,
   onMonitorBookPress: PropTypes.func.isRequired,
   uiSettings: PropTypes.object.isRequired,
-  authorMonitored: PropTypes.bool.isRequired
+  authorMonitored: PropTypes.bool.isRequired,
+  searchBookIds: PropTypes.arrayOf(PropTypes.number).isRequired,
+  seriesBooks: PropTypes.arrayOf(PropTypes.object),
+  formatActions: PropTypes.node,
+  isSearching: PropTypes.bool.isRequired,
+  onSearchPress: PropTypes.func.isRequired
 };
 
 export default AuthorDetailsSeries;

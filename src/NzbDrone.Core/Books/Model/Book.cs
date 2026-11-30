@@ -10,7 +10,7 @@ using NzbDrone.Core.MediaFiles;
 namespace NzbDrone.Core.Books
 {
     [DebuggerDisplay("{GetType().FullName} ID = {Id} [{ForeignBookId}][{Title}]")]
-    public class Book : Entity<Book>
+    public class Book : Entity<Book>, ICatalogueIdentityModel
     {
         public Book()
         {
@@ -25,6 +25,24 @@ namespace NzbDrone.Core.Books
         // These correspond to columns in the Books table
         // These are metadata entries
         public int AuthorMetadataId { get; set; }
+        [MemberwiseEqualityIgnore]
+        public string CanonicalId { get; set; }
+        [MemberwiseEqualityIgnore]
+        public List<CatalogueSourceAssociation> PendingSourceAssociations { get; } = new List<CatalogueSourceAssociation>();
+
+        [MemberwiseEqualityIgnore]
+        internal int? CreditedHardcoverAuthorId { get; set; }
+
+        [MemberwiseEqualityIgnore]
+        internal string VerifiedOpenLibraryAuthorId { get; set; }
+
+        [MemberwiseEqualityIgnore]
+        internal bool IsSupplementalBibliographyWork { get; set; }
+
+        CatalogueEntityKind ICatalogueIdentityModel.CatalogueKind => CatalogueEntityKind.Work;
+        string ICatalogueIdentityModel.LegacyForeignId => ForeignBookId;
+        string ICatalogueIdentityModel.LegacyTitleSlug => TitleSlug;
+
         public string ForeignBookId { get; set; }
         public string ForeignEditionId { get; set; }
         public string OpenLibraryWorkId { get; set; }
@@ -40,6 +58,8 @@ namespace NzbDrone.Core.Books
         // These are Bibliophilarr generated/config
         public string CleanTitle { get; set; }
         public bool Monitored { get; set; }
+        public bool? EbookMonitoringOverride { get; set; }
+        public bool? AudiobookMonitoringOverride { get; set; }
         public bool AnyEditionOk { get; set; }
         public DateTime? LastInfoSync { get; set; }
         public DateTime Added { get; set; }
@@ -67,6 +87,11 @@ namespace NzbDrone.Core.Books
             set { Author.Value.Id = value; }
         }
 
+        public bool IsFormatMonitored(FormatType formatType)
+        {
+            return Monitored && (formatType == FormatType.Ebook ? EbookMonitoringOverride : AudiobookMonitoringOverride) != false;
+        }
+
         public override string ToString()
         {
             return string.Format("[{0}][{1}]", ForeignBookId, Title.NullSafe());
@@ -74,24 +99,44 @@ namespace NzbDrone.Core.Books
 
         public override void UseMetadataFrom(Book other)
         {
+            if (!ReferenceEquals(this, other))
+            {
+                PendingSourceAssociations.AddRange(other.PendingSourceAssociations);
+            }
+
+            var sameWork = ForeignBookId.IsNotNullOrWhiteSpace() && ForeignBookId == other.ForeignBookId;
+            var preserveTitle = ShouldPreserveTitle(other);
             ForeignBookId = other.ForeignBookId;
             ForeignEditionId = other.ForeignEditionId;
-            OpenLibraryWorkId = other.OpenLibraryWorkId;
+            OpenLibraryWorkId = sameWork && other.OpenLibraryWorkId.IsNullOrWhiteSpace() ? OpenLibraryWorkId : other.OpenLibraryWorkId;
             TitleSlug = other.TitleSlug;
-            Title = other.Title;
-            ReleaseDate = other.ReleaseDate;
+            if (!preserveTitle)
+            {
+                Title = other.Title;
+                CleanTitle = other.CleanTitle;
+            }
+
+            ReleaseDate = sameWork ? other.ReleaseDate ?? ReleaseDate : other.ReleaseDate;
             Links = other.Links;
             Genres = other.Genres;
             RelatedBooks = other.RelatedBooks;
             Ratings = other.Ratings;
-            CleanTitle = other.CleanTitle;
+        }
+
+        internal bool ShouldPreserveTitle(Book incoming)
+        {
+            return ForeignBookId.IsNotNullOrWhiteSpace() && ForeignBookId == incoming.ForeignBookId &&
+                   Title.IsNotNullOrWhiteSpace() && incoming.Title.IsNullOrWhiteSpace();
         }
 
         public override void UseDbFieldsFrom(Book other)
         {
             Id = other.Id;
+            CanonicalId = other.CanonicalId;
             AuthorMetadataId = other.AuthorMetadataId;
             Monitored = other.Monitored;
+            EbookMonitoringOverride = other.EbookMonitoringOverride;
+            AudiobookMonitoringOverride = other.AudiobookMonitoringOverride;
             AnyEditionOk = other.AnyEditionOk;
             LastInfoSync = other.LastInfoSync;
             LastSearchTime = other.LastSearchTime;

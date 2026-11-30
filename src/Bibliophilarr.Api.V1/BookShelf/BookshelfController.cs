@@ -1,11 +1,14 @@
+using System;
 using System.Linq;
 using Bibliophilarr.Http;
+using Bibliophilarr.Http.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using NzbDrone.Core.Books;
 
 namespace Bibliophilarr.Api.V1.Bookshelf
 {
     [V1ApiController]
+    [ValidateApiWriteAntiforgery]
     public class BookshelfController : Controller
     {
         private readonly IAuthorService _authorService;
@@ -20,8 +23,18 @@ namespace Bibliophilarr.Api.V1.Bookshelf
         [HttpPost]
         public IActionResult UpdateAll([FromBody] BookshelfResource request)
         {
+            //Reject out-of-range monitor values before persisting (issue #256). The REST
+            //validation pipeline does not wrap this plain controller, so guard explicitly.
+            if (request.MonitorNewItems.HasValue &&
+                !Enum.IsDefined(typeof(NewItemMonitorTypes), (int)request.MonitorNewItems.Value))
+            {
+                throw new NzbDrone.Core.Exceptions.BadRequestException(
+                    $"MonitorNewItems must be a valid NewItemMonitorTypes value (All=0, None=1, New=2); {(int)request.MonitorNewItems.Value} is not allowed.");
+            }
+
             //Read from request
             var authorToUpdate = _authorService.GetAuthors(request.Authors.Select(s => s.Id));
+            var monitoringOptions = request.MonitoringOptions?.ToModel();
 
             foreach (var s in request.Authors)
             {
@@ -32,7 +45,7 @@ namespace Bibliophilarr.Api.V1.Bookshelf
                     author.Monitored = s.Monitored.Value;
                 }
 
-                if (request.MonitoringOptions != null && request.MonitoringOptions.Monitor == MonitorTypes.None)
+                if (monitoringOptions?.Monitor == MonitorTypes.None)
                 {
                     author.Monitored = false;
                 }
@@ -42,7 +55,7 @@ namespace Bibliophilarr.Api.V1.Bookshelf
                     author.MonitorNewItems = request.MonitorNewItems.Value;
                 }
 
-                _bookMonitoredService.SetBookMonitoredStatus(author, request.MonitoringOptions);
+                _bookMonitoredService.SetBookMonitoredStatus(author, monitoringOptions);
             }
 
             return Accepted(request);

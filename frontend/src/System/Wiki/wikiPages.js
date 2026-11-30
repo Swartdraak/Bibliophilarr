@@ -8,7 +8,7 @@ const wikiPages = [
       {
         heading: 'Welcome to Bibliophilarr',
         paragraphs: [
-          'Bibliophilarr is a book library management tool for ebook and audiobook enthusiasts. It monitors your favorite authors, automatically downloads new releases, and organizes your library. It is a community-driven fork of the retired Readarr project, focused on sustainable FOSS metadata providers and native dual-format (ebook + audiobook) tracking.',
+          'Bibliophilarr manages ebook and audiobook libraries. It monitors authors and tracks ebook and audiobook availability independently. It searches configured indexers for releases, sends them to your download clients, and imports and organizes the files.',
           'This guide walks you through initial setup after your first launch.'
         ]
       },
@@ -42,7 +42,7 @@ const wikiPages = [
       {
         heading: 'Adding Your First Author',
         paragraphs: [
-          'Navigate to Library → Add New, then search for an author name or book title. You can also search by GoodReads ID, ISBN, or ASIN using the format shown in the search box.',
+          'Go to Library → Add New and search by author name or book title. The search box also shows examples of supported identifiers.',
           'Select the correct match from the metadata results. A configuration dialog will appear with these options:'
         ],
         list: [
@@ -128,6 +128,7 @@ const wikiPages = [
         ],
         list: [
           'Toggle monitoring for individual books or the entire author.',
+          'Use the Series tab to browse the books in each series and change monitoring for the books currently listed.',
           'Search for all missing books at once with the search button.',
           'Edit the author\'s metadata, quality profile, root folder, and tags.',
           'View the author\'s history of downloads, imports, renames, and retags.',
@@ -160,9 +161,9 @@ const wikiPages = [
         ],
         list: [
           'Author name or book title — Free text search against metadata providers.',
-          'GoodReads Author ID — Use the format "author:12345".',
-          'ISBN — Enter a 10 or 13-digit ISBN.',
-          'ASIN — Enter an Amazon Standard Identification Number.'
+          'Open Library author or work ID, such as "author:OL26320A" or "work:OL45804W".',
+          'ISBN, such as "isbn:067003469X".',
+          'ASIN, such as "asin:B00JCDK5ME".'
         ],
         note: 'When adding an individual book and selecting "None" for the metadata profile, only that specific book will appear under the author. Choose an appropriate metadata profile if you want the author\'s full catalog.'
       },
@@ -178,6 +179,13 @@ const wikiPages = [
           'Click the trash icon to delete the file.',
           'Use "Add Missing" at the top to attempt to automatically add all unmapped files to Bibliophilarr — note this can be time-intensive for large collections.'
         ]
+      },
+      {
+        heading: 'Import Lists',
+        paragraphs: [
+          'Under Settings → Import Lists, connect a supported list source such as another Bibliophilarr instance or LazyLibrarian. Choose the root folder and profiles for new entries, then use Test to verify the connection.',
+          'Enable Automatic Add to let list sync add entries to the library. The Monitor and Search for New Items settings control what happens after an entry is added.'
+        ]
       }
     ]
   },
@@ -190,7 +198,7 @@ const wikiPages = [
       {
         heading: 'What is Dual Format Tracking?',
         paragraphs: [
-          'Dual Format Tracking is a Bibliophilarr-exclusive feature that allows you to manage both ebook and audiobook versions of the same book simultaneously within a single instance. In the original Readarr, tracking both formats required running two separate instances. Bibliophilarr solves this natively.',
+          'Dual Format Tracking lets you manage ebook and audiobook versions of the same book in a single Bibliophilarr instance.',
           'This feature is enabled by default (since v1.1.0-dev.27).'
         ]
       },
@@ -229,7 +237,7 @@ const wikiPages = [
       {
         heading: 'Disabling Dual Format Tracking',
         paragraphs: [
-          'If you only need one format, disable this feature in Settings → Media Management → EnableDualFormatTracking. When disabled, Bibliophilarr behaves like standard Readarr — tracking a single format per book based on the author\'s assigned quality profile.'
+          'If you only need one format, disable this feature in Settings → Media Management → EnableDualFormatTracking. Bibliophilarr then tracks a single format per book based on the author\'s assigned quality profile.'
         ]
       }
     ]
@@ -298,7 +306,7 @@ const wikiPages = [
         heading: 'Metadata Profiles',
         paragraphs: [
           'Metadata profiles control which book editions and types appear in your library from the metadata source. They filter out unwanted entries such as foreign-language editions, box sets, or non-book products.',
-          'When you add an author, you choose a metadata profile. Selecting "None" means no filtering — all editions from the metadata source will appear. This can include unwanted foreign editions.'
+          'Choose Complete Bibliography to keep the works and editions returned by your metadata provider. Choose None to skip automatic book discovery for the author. You can still add books individually.'
         ],
         note: 'If you see unexpected foreign editions, create a metadata profile that filters by your preferred language and edition types.'
       },
@@ -379,8 +387,9 @@ const wikiPages = [
           'To set up Prowlarr integration:'
         ],
         list: [
-          'In Prowlarr, go to Settings → Apps → Add and select Bibliophilarr/Readarr.',
-          'Enter your Bibliophilarr API URL and API key.',
+          'In Prowlarr, open Settings → Apps → Add and choose the Readarr connector.',
+          'Enter the Bibliophilarr server URL in Prowlarr’s Readarr Server field. Include the port and any configured URL base. Leave out /api/v1 because Prowlarr adds it.',
+          'Enter your Bibliophilarr API key in Prowlarr’s API Key field.',
           'Prowlarr will automatically push indexer configurations to Bibliophilarr.',
           'Prowlarr also provides unified search history across all your *arr applications.'
         ]
@@ -444,7 +453,7 @@ const wikiPages = [
           'Host — The hostname or IP address of your download client (usually 127.0.0.1 or localhost if on the same machine).',
           'Port — The web UI port of your client (e.g. 8080 for qBittorrent, 8085 for SABnzbd).',
           'Username/Password — Credentials for your client\'s web UI.',
-          'Category — A dedicated category for Bibliophilarr downloads (recommended: "bibliophilarr" or "readarr"). This keeps Bibliophilarr downloads separate from other downloads.',
+          'Category — A dedicated category for Bibliophilarr downloads (recommended: "bibliophilarr"). This keeps Bibliophilarr downloads separate from other downloads.',
           'Priority — Default priority for new downloads.',
           'Remove Completed — Whether to remove downloads from the client after successful import.'
         ],
@@ -944,7 +953,7 @@ const wikiPages = [
           'Rescan Folders — Scan all root folders for new, changed, or deleted files.',
           'Refresh Monitored Downloads — Poll download clients for progress updates.',
           'Messaging Cleanup — Clean up UI notification messages.',
-          'Backup — Create an automatic weekly backup of the database and configuration.'
+          'Backup — Create a configuration backup at the configured interval. The archive includes the database when using SQLite.'
         ],
         note: 'You can manually trigger any task by clicking its run icon. Tasks that are currently running show their progress.'
       },
@@ -957,7 +966,8 @@ const wikiPages = [
       {
         heading: 'Backups',
         paragraphs: [
-          'Bibliophilarr automatically creates weekly backups of its database (bibliophilarr.db) and configuration files. Backups are stored in the application data directory.'
+          'Set the automatic backup interval to 1–7 days in Settings → General → Backups with advanced settings enabled. The default is every 7 days.',
+          'The default folder is Backups/ in the application data directory. Archives include configuration and version information and, when using SQLite, bibliophilarr.db.'
         ],
         list: [
           'Backup Now — Trigger an immediate manual backup.',
@@ -965,7 +975,7 @@ const wikiPages = [
           'Download — Download any backup to save it externally.',
           'Delete — Remove old backups you no longer need.'
         ],
-        note: 'Backups include the database and essential configuration. They do NOT include your media files, root folder contents, or download client state. Always keep external copies of critical backups.'
+        note: 'PostgreSQL data and media files require separate backups. Restore PostgreSQL with the matching application profile while Bibliophilarr is stopped.'
       },
       {
         heading: 'Updates',
@@ -989,9 +999,9 @@ const wikiPages = [
           'Access and download log files directly from the UI. Bibliophilarr uses rolling log files:'
         ],
         list: [
-          'readarr.txt — Current main log file (info, warn, error, fatal). Limited to 1MB, up to 51 rolling files.',
-          'readarr.debug.txt — Debug-level log (when Debug logging enabled). Contains info + debug entries. Usually covers ~40 hours.',
-          'readarr.trace.txt — Trace-level log (when Trace logging enabled). Most verbose, contains everything. Covers a few hours at most.',
+          'bibliophilarr.txt — Current main log file (info, warn, error, fatal). Rolls over at about 1 MB. Archive retention is configurable and defaults to 50.',
+          'bibliophilarr.debug.txt — Debug-level log. Includes info and debug entries when debug logging is enabled.',
+          'bibliophilarr.trace.txt — Trace-level log. Includes the most detail when trace logging is enabled.',
           'Update logs — Separate logs for the update process, accessible via the dropdown toggle.'
         ]
       },
@@ -1019,7 +1029,7 @@ const wikiPages = [
           '1. Enable Trace logging: Settings → General → Log Level → Trace.',
           '2. Clear existing logs: System → Logs → Clear Logs.',
           '3. Reproduce the issue (trigger the operation that\'s failing).',
-          '4. Check the trace log file (readarr.trace.txt) for error messages.',
+          '4. Check the trace log file (bibliophilarr.trace.txt) for error messages.',
           '5. Look for the relevant context — search for the book title, author, or operation.',
           '6. When sharing logs for help, use a pastebin service and share a relevant excerpt, not the entire file.'
         ]
@@ -1214,8 +1224,7 @@ const wikiPages = [
       {
         heading: 'Can I monitor both ebook and audiobook for the same book?',
         paragraphs: [
-          'Yes. Bibliophilarr is the only *arr application that supports this natively. With Dual Format Tracking enabled (the default since v1.1.0-dev.27), each book can have independent ebook and audiobook monitoring with separate quality profiles.',
-          'In the original Readarr, this required running two separate instances. Bibliophilarr eliminates that complexity.'
+          'Yes. With Dual Format Tracking enabled, each book can have independent ebook and audiobook monitoring with separate quality profiles.'
         ]
       },
       {
@@ -1347,15 +1356,15 @@ const wikiPages = [
       {
         heading: 'How do I backup and restore?',
         paragraphs: [
-          'Automatic backups run weekly and are stored in the application data directory under Backups/.'
+          'By default, automatic backups run every 7 days and go to Backups/ in the application data directory. Change the interval and folder in Settings → General → Backups with advanced settings enabled.'
         ],
         list: [
           'Manual backup: System → Backups → Backup Now.',
           'Download: System → Backups → click the backup entry to download.',
           'Restore: System → Backups → Restore. You can also upload a backup .zip file.',
-          'For disaster recovery: stop Bibliophilarr, replace the database file with the backup copy, restart.'
+          'For SQLite disaster recovery, stop Bibliophilarr and restore its database file and matching configuration before restarting.'
         ],
-        note: 'Backups include the database and configuration, NOT your media files. Always maintain separate backup strategies for your book library.'
+        note: 'The built-in backup includes the database when using SQLite. For PostgreSQL, keep a separate database backup and restore it with the matching application profile while Bibliophilarr is stopped. Back up media files separately.'
       },
       {
         heading: 'How do I recover from a failed update?',

@@ -5,6 +5,7 @@ import Link from 'Components/Link/Link';
 import Menu from 'Components/Menu/Menu';
 import MenuContent from 'Components/Menu/MenuContent';
 import { sizes } from 'Helpers/Props';
+import getWikiHelpLink from 'Utilities/getWikiHelpLink';
 import AddIndexerPresetMenuItem from './AddIndexerPresetMenuItem';
 import styles from './AddIndexerItem.css';
 
@@ -41,6 +42,7 @@ class AddIndexerItem extends Component {
       >
         <Link
           className={styles.underlay}
+          aria-label={implementationName}
           onPress={this.onIndexerSelect}
         />
 
@@ -87,7 +89,8 @@ class AddIndexerItem extends Component {
             }
 
             <Button
-              to={infoLink}
+              to={getWikiHelpLink(infoLink, 'supported', 'indexers')}
+              target="_blank"
               size={sizes.SMALL}
             >
               More info

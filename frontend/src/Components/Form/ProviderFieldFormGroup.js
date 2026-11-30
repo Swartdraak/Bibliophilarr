@@ -61,6 +61,7 @@ function getSelectValues(selectOptions) {
 function ProviderFieldFormGroup(props) {
   const {
     advancedSettings,
+    inputId,
     name,
     label,
     helpText,
@@ -86,15 +87,23 @@ function ProviderFieldFormGroup(props) {
     return null;
   }
 
+  const inputType = getType(props);
+  const labelable = [inputTypes.TEXT, inputTypes.PASSWORD, inputTypes.TEXT_TAG].includes(inputType);
+  const hasSelectLabel = !!inputId && inputType === inputTypes.DYNAMIC_SELECT;
+  const labelTarget = labelable || hasSelectLabel ? inputId : undefined;
+  const labelId = hasSelectLabel ? `${inputId}-label` : undefined;
+
   return (
     <FormGroup
       advancedSettings={advancedSettings}
       isAdvanced={advanced}
     >
-      <FormLabel>{label}</FormLabel>
+      <FormLabel id={labelId} name={labelTarget}>{label}</FormLabel>
 
       <FormInputGroup
-        type={getType(props)}
+        type={inputType}
+        inputId={labelTarget}
+        labelId={labelId}
         name={name}
         label={label}
         helpText={helpText}
@@ -122,6 +131,7 @@ const selectOptionsShape = {
 
 ProviderFieldFormGroup.propTypes = {
   advancedSettings: PropTypes.bool.isRequired,
+  inputId: PropTypes.string,
   name: PropTypes.string.isRequired,
   label: PropTypes.string.isRequired,
   helpText: PropTypes.string,

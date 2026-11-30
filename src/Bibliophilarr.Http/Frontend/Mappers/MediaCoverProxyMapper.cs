@@ -3,13 +3,14 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
+using NzbDrone.Common.Http;
 using NzbDrone.Core.MediaCover;
 
 namespace Bibliophilarr.Http.Frontend.Mappers
 {
     public class MediaCoverProxyMapper : IMapHttpRequestsToDisk
     {
-        private readonly Regex _regex = new Regex(@"/MediaCoverProxy/(?<hash>\w+)/(?<filename>(.+)\.(jpe?g|png|gif|webp))");
+        private static readonly Regex RegexImage = new Regex(@"/MediaCoverProxy/(?<hash>\w+)/(?<filename>.+\.(?:jpe?g|png|gif|webp))$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private readonly IMediaCoverProxy _mediaCoverProxy;
         private readonly IContentTypeProvider _mimeTypeProvider;
@@ -32,7 +33,7 @@ namespace Bibliophilarr.Http.Frontend.Mappers
 
         public IActionResult GetResponse(string resourceUrl)
         {
-            var match = _regex.Match(resourceUrl);
+            var match = RegexImage.Match(resourceUrl);
 
             if (!match.Success)
             {
@@ -42,7 +43,15 @@ namespace Bibliophilarr.Http.Frontend.Mappers
             var hash = match.Groups["hash"].Value;
             var filename = match.Groups["filename"].Value;
 
-            var imageData = _mediaCoverProxy.GetImage(hash);
+            byte[] imageData;
+            try
+            {
+                imageData = _mediaCoverProxy.GetImage(hash);
+            }
+            catch (HttpException ex) when (ex.Response?.StatusCode == HttpStatusCode.NotFound)
+            {
+                return new StatusCodeResult((int)HttpStatusCode.NotFound);
+            }
 
             if (!_mimeTypeProvider.TryGetContentType(filename, out var contentType))
             {

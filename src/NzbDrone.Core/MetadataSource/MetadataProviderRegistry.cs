@@ -3,7 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NLog;
+using NzbDrone.Common.Cache;
+using NzbDrone.Common.EnvironmentInfo;
+using NzbDrone.Common.Http;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.MetadataSource.GoogleBooks;
+using NzbDrone.Core.MetadataSource.Hardcover;
 
 namespace NzbDrone.Core.MetadataSource
 {
@@ -25,6 +30,8 @@ namespace NzbDrone.Core.MetadataSource
         private readonly Dictionary<string, ProviderHealthStatus> _healthOverrides;
         private readonly List<string> _configuredOrder;
         private readonly Logger _logger;
+        private readonly HardcoverRateLimitGate _hardcoverRateLimitGate;
+        private readonly InventaireRateLimitGate _inventaireRateLimitGate;
 
         public MetadataProviderRegistry(IEnumerable<IMetadataProvider> providers)
             : this(providers, null, LogManager.GetCurrentClassLogger())
@@ -32,8 +39,19 @@ namespace NzbDrone.Core.MetadataSource
         }
 
         public MetadataProviderRegistry(IEnumerable<IMetadataProvider> providers, IConfigService configService, Logger logger)
+            : this(providers, configService, logger, null)
+        {
+        }
+
+        public MetadataProviderRegistry(IEnumerable<IMetadataProvider> providers,
+                                        IConfigService configService,
+                                        Logger logger,
+                                        ICacheManager cacheManager,
+                                        IAppFolderInfo appFolderInfo = null)
         {
             _logger = logger ?? LogManager.GetCurrentClassLogger();
+            _hardcoverRateLimitGate = cacheManager == null ? null : HardcoverRateLimitGate.Get(cacheManager, appFolderInfo, _logger);
+            _inventaireRateLimitGate = cacheManager == null ? null : InventaireRateLimitGate.Get(cacheManager);
             _providers = new Dictionary<string, IMetadataProvider>(StringComparer.OrdinalIgnoreCase);
             _enabledOverrides = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             _priorityOverrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -62,6 +80,20 @@ namespace NzbDrone.Core.MetadataSource
                 lock (_syncRoot)
                 {
                     return _providers.Count;
+                }
+            }
+        }
+
+        public bool HasConfiguredBookLookup
+        {
+            get
+            {
+                lock (_syncRoot)
+                {
+                    // A configured provider remains configured while cooling down or temporarily unhealthy.
+                    return _providers.Values.Any(provider => IsEnabled(provider) &&
+                        provider is ISearchForNewBook && (provider.SupportsBookSearch || provider.SupportsIsbnLookup) &&
+                        (provider is not HardcoverFallbackSearchProvider hardcover || hardcover.IsEnabled));
                 }
             }
         }
@@ -219,6 +251,7 @@ namespace NzbDrone.Core.MetadataSource
         {
             lock (_syncRoot)
             {
+                var now = DateTime.UtcNow;
                 var registered = _providers
                     .ToDictionary(
                         x => x.Key,
@@ -227,7 +260,37 @@ namespace NzbDrone.Core.MetadataSource
 
                 foreach (var kvp in _healthOverrides)
                 {
-                    registered[kvp.Key] = kvp.Value;
+                    registered[kvp.Key] = kvp.Value.WithCooldown(kvp.Value.CooldownUntilUtc, now);
+                }
+
+                if (_providers.TryGetValue("GoogleBooks", out var provider) && provider is GoogleBooksFallbackSearchProvider google)
+                {
+                    var deadline = google.RequestCooldownUntilUtc;
+                    var googleHealth = registered[provider.ProviderName];
+                    if (deadline > now && deadline > (googleHealth.CooldownUntilUtc ?? DateTime.MinValue))
+                    {
+                        registered[provider.ProviderName] = googleHealth.WithCooldown(deadline, now);
+                    }
+                }
+
+                if (registered.TryGetValue("Hardcover", out var hardcoverHealth) &&
+                    _hardcoverRateLimitGate?.CooldownUntilUtc is { } hardcoverDeadline &&
+                    hardcoverDeadline > (hardcoverHealth.CooldownUntilUtc ?? DateTime.MinValue))
+                {
+                    registered["Hardcover"] = hardcoverHealth.WithCooldown(hardcoverDeadline, now);
+                }
+
+                if (_inventaireRateLimitGate?.CooldownUntilUtc is { } inventaireDeadline)
+                {
+                    if (!registered.TryGetValue(InventaireRateLimitGate.ProviderName, out var inventaireHealth))
+                    {
+                        inventaireHealth = new ProviderHealthStatus();
+                    }
+
+                    if (inventaireDeadline > (inventaireHealth.CooldownUntilUtc ?? DateTime.MinValue))
+                    {
+                        registered[InventaireRateLimitGate.ProviderName] = inventaireHealth.WithCooldown(inventaireDeadline, now);
+                    }
                 }
 
                 return registered;
@@ -411,7 +474,10 @@ namespace NzbDrone.Core.MetadataSource
                 return false;
             }
 
-            return health.CooldownUntilUtc.HasValue && health.CooldownUntilUtc.Value > DateTime.UtcNow;
+            // Google enforces shared 429 holds in the adapter and fallback server failures
+            // in the fallback executor. Keep the adapter routable for IDs it owns.
+            return provider is not GoogleBooksFallbackSearchProvider &&
+                   health.CooldownUntilUtc.HasValue && health.CooldownUntilUtc.Value > DateTime.UtcNow;
         }
 
         private int GetHealthRank(IMetadataProvider provider)

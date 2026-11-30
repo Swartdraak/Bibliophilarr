@@ -9,7 +9,7 @@ namespace NzbDrone.Common.Disk
     {
         long? GetAvailableSpace(string path);
         void InheritFolderPermissions(string filename);
-        void SetEveryonePermissions(string filename);
+        void EnsurePrivateFolder(string path);
         void SetFilePermissions(string path, string mask, string group);
         void SetPermissions(string path, string mask, string group);
         void CopyPermissions(string sourcePath, string targetPath);
@@ -56,6 +56,7 @@ namespace NzbDrone.Common.Disk
         List<IDirectoryInfo> GetDirectoryInfos(string path);
         IFileInfo GetFileInfo(string path);
         List<IFileInfo> GetFileInfos(string path, bool recursive = false);
+        List<IFileInfo> GetFileInfos(string path, bool recursive, bool ignoreInaccessible);
         void RemoveEmptySubfolders(string path);
         void SaveStream(Stream stream, string path);
         bool IsValidFolderPermissionMask(string mask);

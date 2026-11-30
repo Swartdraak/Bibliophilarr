@@ -2,9 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using NLog;
+using NzbDrone.Common.Cache;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Http;
 using NzbDrone.Core.Books;
@@ -24,18 +29,29 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
         ISearchForNewEntity
     {
         private const int MaxGooglePageSize = 40;
-        private const int MaxAuthorVolumes = 400;
 
         private readonly IConfigService _configService;
         private readonly IHttpClient _httpClient;
         private readonly IHttpRequestBuilderFactory _requestBuilder;
         private readonly Logger _logger;
+        private readonly RequestState _requestState;
 
-        public GoogleBooksFallbackSearchProvider(IConfigService configService, IHttpClient httpClient, Logger logger)
+        public GoogleBooksFallbackSearchProvider(IConfigService configService, IHttpClient httpClient, ICacheManager cacheManager, Logger logger)
+            : this(configService, httpClient, cacheManager, logger, TimeProvider.System)
+        {
+        }
+
+        internal GoogleBooksFallbackSearchProvider(IConfigService configService,
+                                                   IHttpClient httpClient,
+                                                   ICacheManager cacheManager,
+                                                   Logger logger,
+                                                   TimeProvider timeProvider)
         {
             _configService = configService;
             _httpClient = httpClient;
             _logger = logger;
+            _requestState = cacheManager.GetCache<RequestState>(typeof(GoogleBooksFallbackSearchProvider))
+                .Get("GoogleBooksRequestState", () => new RequestState(timeProvider));
 
             _requestBuilder = new HttpRequestBuilder("https://www.googleapis.com/books/v1/volumes")
                 .Accept(HttpAccept.Json)
@@ -46,11 +62,14 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
         public string ProviderName => "GoogleBooks";
         public int Priority => 3;
         public bool IsEnabled => _configService.EnableGoogleBooksProvider;
+        public bool IsFallbackEnabled => _configService.EnableGoogleBooksFallback;
         public bool SupportsAuthorSearch => true;
         public bool SupportsBookSearch => true;
         public bool SupportsIsbnLookup => true;
         public bool SupportsSeriesInfo => false;
         public bool SupportsCoverImages => true;
+
+        internal DateTime RequestCooldownUntilUtc => _requestState.CooldownUntilUtc;
 
         public ProviderRateLimitInfo RateLimitInfo => new ProviderRateLimitInfo
         {
@@ -62,13 +81,13 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
         // ── IBookSearchFallbackProvider + ISearchForNewBook ───────────────
         public List<Book> Search(string title, string author)
         {
-            if (!_configService.EnableGoogleBooksFallback)
+            if (!IsFallbackEnabled)
             {
                 return new List<Book>();
             }
 
             var query = BuildQuery(title, author);
-            return SearchVolumes(query, 10, 0)
+            return SearchVolumes(query, 10, 0, reportRateLimit: true)
                 .Select(MapBook)
                 .Where(b => b != null)
                 .DistinctBy(x => x.ForeignBookId)
@@ -83,7 +102,7 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
                 return new List<Book>();
             }
 
-            return SearchVolumes(query, MaxGooglePageSize, 0)
+            return SearchVolumes(query, MaxGooglePageSize, 0, reportTransportFailure: true)
                 .Select(MapBook)
                 .Where(b => b != null)
                 .DistinctBy(x => x.ForeignBookId)
@@ -164,7 +183,15 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
 
             var token = NormalizeGoogleBookToken(foreignBookId);
 
-            var volume = GetVolume(token);
+            GoogleBooksVolumeResource volume;
+            try
+            {
+                volume = GetVolume(token);
+            }
+            catch (Exception ex) when (ex is TooManyRequestsException or GoogleBooksRequestOnCooldownException or GoogleBooksServerErrorException)
+            {
+                throw new MetadataProviderUnavailableException("get-book-info", foreignBookId, ex);
+            }
 
             if (volume == null)
             {
@@ -192,7 +219,7 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
                 throw new AuthorNotFoundException(foreignAuthorId);
             }
 
-            var volumes = SearchVolumes($"inauthor:{authorName}", MaxGooglePageSize, 0, MaxAuthorVolumes);
+            var volumes = SearchVolumes($"inauthor:{authorName}", MaxGooglePageSize, 0, bibliographyAuthorId: foreignAuthorId);
             var books = volumes
                 .Select(MapBook)
                 .Where(b => b != null)
@@ -288,7 +315,7 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
             return queryParts.ConcatToString(" ").Trim();
         }
 
-        private List<GoogleBooksVolumeResource> SearchVolumes(string query, int maxResults, int startIndex, int maxItems = 200)
+        private List<GoogleBooksVolumeResource> SearchVolumes(string query, int maxResults, int startIndex, string bibliographyAuthorId = null, bool reportTransportFailure = false, bool reportRateLimit = false)
         {
             if (query.IsNullOrWhiteSpace())
             {
@@ -298,16 +325,24 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
             var allItems = new List<GoogleBooksVolumeResource>();
             var pageStart = Math.Max(0, startIndex);
             var pageSize = Math.Max(1, Math.Min(MaxGooglePageSize, maxResults));
-            var safeMaxItems = Math.Max(pageSize, maxItems);
+            const int searchLimit = 200;
+            var isBibliography = bibliographyAuthorId != null;
+            var seenVolumeIds = new HashSet<string>(StringComparer.Ordinal);
+            var highestReportedTotal = 0;
+            var retriedEmptyPage = false;
 
-            while (allItems.Count < safeMaxItems)
+            while (isBibliography || allItems.Count < searchLimit)
             {
                 var request = _requestBuilder.Create()
                     .AddQueryParam("q", query)
-                    .AddQueryParam("langRestrict", "en")
                     .AddQueryParam("maxResults", pageSize.ToString())
                     .AddQueryParam("startIndex", pageStart.ToString())
                     .WithRateLimit(1);
+
+                if (!isBibliography)
+                {
+                    request.AddQueryParam("langRestrict", "en");
+                }
 
                 if (_configService.GoogleBooksApiKey.IsNotNullOrWhiteSpace())
                 {
@@ -319,36 +354,184 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
                 httpRequest.RequestTimeout = TimeSpan.FromSeconds(Math.Max(5, _configService.MetadataProviderTimeoutSeconds));
                 httpRequest.SuppressHttpError = true;
 
-                GoogleBooksSearchResponse response;
-
+                HttpResponse<GoogleBooksSearchResponse> httpResponse;
                 try
                 {
-                    response = _httpClient.Get<GoogleBooksSearchResponse>(httpRequest).Resource;
+                    httpResponse = GetVolumeResponse<GoogleBooksSearchResponse>(httpRequest, holdOnServerError: reportRateLimit);
+                }
+                catch (Exception ex) when (ex is TooManyRequestsException or GoogleBooksRequestOnCooldownException or GoogleBooksServerErrorException)
+                {
+                    if (isBibliography)
+                    {
+                        throw new MetadataProviderUnavailableException("get-author-info", bibliographyAuthorId, ex);
+                    }
+
+                    if (reportRateLimit && ex is GoogleBooksRequestOnCooldownException && allItems.Count > 0)
+                    {
+                        break;
+                    }
+
+                    throw;
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warn(ex, "GoogleBooks search failed for query '{0}'", query);
+                    var failure = SanitizePageFailure(ex);
+                    if (isBibliography)
+                    {
+                        throw new MetadataProviderUnavailableException("get-author-info", bibliographyAuthorId, failure);
+                    }
+
+                    if (reportTransportFailure && MetadataProviderOrchestrator.IsTransportError(failure))
+                    {
+                        throw failure;
+                    }
+
+                    _logger.Warn("Google Books search failed ({0}).", failure.GetType().Name);
                     break;
+                }
+
+                var response = httpResponse?.Resource;
+                if (isBibliography)
+                {
+                    if (httpResponse == null || httpResponse.HasHttpError || response?.TotalItems == null)
+                    {
+                        var failure = new InvalidOperationException($"Google Books did not return a bibliography page at index {pageStart}.");
+                        throw new MetadataProviderUnavailableException("get-author-info", bibliographyAuthorId, failure);
+                    }
+
+                    highestReportedTotal = Math.Max(highestReportedTotal, response.TotalItems.Value);
                 }
 
                 var page = response?.Items ?? new List<GoogleBooksVolumeResource>();
 
-                if (!page.Any())
+                if (page.Count == 0)
                 {
+                    if (isBibliography && seenVolumeIds.Count < highestReportedTotal)
+                    {
+                        if (!retriedEmptyPage && seenVolumeIds.Count > 0)
+                        {
+                            retriedEmptyPage = true;
+                            _logger.Debug("Confirming an early empty Google Books bibliography page at index {0}.", pageStart);
+                            continue;
+                        }
+
+                        var failure = new InvalidOperationException(
+                            $"Google Books ended its bibliography at index {pageStart} with {seenVolumeIds.Count} distinct volumes, below its highest reported total {highestReportedTotal}.");
+                        throw new MetadataProviderUnavailableException(
+                            "get-author-info",
+                            bibliographyAuthorId,
+                            failure,
+                            authoritativeBibliographyEndedEarly: false,
+                            authorBibliographyProgress: retriedEmptyPage ? (pageStart, seenVolumeIds.Count, highestReportedTotal) : null);
+                    }
+
                     break;
                 }
 
-                allItems.AddRange(page);
-
-                if (page.Count < pageSize)
+                if (isBibliography)
                 {
-                    break;
+                    var previousCount = seenVolumeIds.Count;
+                    foreach (var volume in page)
+                    {
+                        if (volume?.Id.IsNotNullOrWhiteSpace() == true && seenVolumeIds.Add(volume.Id))
+                        {
+                            allItems.Add(volume);
+                        }
+                    }
+
+                    if (seenVolumeIds.Count == previousCount)
+                    {
+                        var failure = new InvalidOperationException($"Google Books bibliography did not advance at index {pageStart}.");
+                        throw new MetadataProviderUnavailableException("get-author-info", bibliographyAuthorId, failure);
+                    }
+                }
+                else
+                {
+                    allItems.AddRange(page);
+                    if (page.Count < pageSize)
+                    {
+                        break;
+                    }
                 }
 
                 pageStart += page.Count;
             }
 
-            return allItems.Take(safeMaxItems).ToList();
+            return isBibliography ? allItems : allItems.Take(searchLimit).ToList();
+        }
+
+        private static Exception SanitizePageFailure(Exception failure)
+        {
+            if (failure is GoogleBooksUnexpectedHtmlException)
+            {
+                return failure;
+            }
+
+            return MetadataProviderOrchestrator.IsTransportError(failure)
+                ? new HttpRequestException("Google Books transport failed.")
+                : new InvalidOperationException("Google Books response could not be decoded.");
+        }
+
+        private HttpResponse<T> GetVolumeResponse<T>(HttpRequest request, bool allowNotFound = false, bool holdOnServerError = false)
+            where T : new()
+        {
+            HttpResponse response;
+
+            // Keep the admission check and dispatch under the same provider gate. The HTTP
+            // rate wait is inside Get, so requests behind a provider hold recheck before reaching it.
+            lock (_requestState)
+            {
+                if (_requestState.CooldownUntilUtc > _requestState.UtcNow)
+                {
+                    throw new GoogleBooksRequestOnCooldownException();
+                }
+
+                response = _httpClient.Get(request);
+                if (response?.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    var failure = new TooManyRequestsException(response.Headers["Retry-After"]);
+                    _requestState.CooldownUntilUtc = _requestState.UtcNow.Add(BookSearchFallbackExecutionService.GetRateLimitCooldown(failure.RetryAfter));
+                    throw failure;
+                }
+
+                if (response?.HasHttpServerError == true)
+                {
+                    if (holdOnServerError)
+                    {
+                        var now = _requestState.UtcNow;
+                        var cooldown = BookSearchFallbackExecutionService.ServerErrorCooldown;
+                        if (response.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                            RetryConditionHeaderValue.TryParse(response.Headers["Retry-After"], out var retryAfter))
+                        {
+                            var delay = retryAfter.Delta ?? (retryAfter.Date.GetValueOrDefault().UtcDateTime - now);
+                            if (delay > cooldown)
+                            {
+                                cooldown = BookSearchFallbackExecutionService.GetRateLimitCooldown(delay);
+                            }
+                        }
+
+                        var until = now.Add(cooldown);
+                        if (until > _requestState.CooldownUntilUtc)
+                        {
+                            _requestState.CooldownUntilUtc = until;
+                        }
+                    }
+
+                    throw new GoogleBooksServerErrorException(response.StatusCode);
+                }
+            }
+
+            if (response == null || (allowNotFound && response.StatusCode == HttpStatusCode.NotFound))
+            {
+                return null;
+            }
+
+            if (response.Headers.ContentType?.Contains("text/html", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                throw new GoogleBooksUnexpectedHtmlException();
+            }
+
+            return new HttpResponse<T>(response);
         }
 
         private GoogleBooksVolumeResource GetVolume(string token)
@@ -373,11 +556,11 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
                 httpRequest.RequestTimeout = TimeSpan.FromSeconds(Math.Max(5, _configService.MetadataProviderTimeoutSeconds));
                 httpRequest.SuppressHttpError = true;
 
-                return _httpClient.Get<GoogleBooksVolumeResource>(httpRequest).Resource;
+                return GetVolumeResponse<GoogleBooksVolumeResource>(httpRequest, allowNotFound: true)?.Resource;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not TooManyRequestsException and not GoogleBooksRequestOnCooldownException and not GoogleBooksServerErrorException)
             {
-                _logger.Warn(ex, "GoogleBooks get volume failed for token '{0}'", token);
+                _logger.Warn("Google Books volume lookup failed ({0}).", SanitizePageFailure(ex).GetType().Name);
                 return null;
             }
         }
@@ -407,7 +590,6 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
                 SortName = authorName.ToLowerInvariant(),
                 NameLastFirst = authorName.ToLastFirst(),
                 SortNameLastFirst = authorName.ToLastFirst().ToLowerInvariant(),
-                Overview = volume.Description,
                 Ratings = new Ratings { Votes = 0, Value = 0 }
             };
 
@@ -592,11 +774,38 @@ namespace NzbDrone.Core.MetadataSource.GoogleBooks
 
             return candidateName.Trim().Equals(expectedName.Trim(), StringComparison.OrdinalIgnoreCase);
         }
+
+        private sealed class GoogleBooksUnexpectedHtmlException : Exception
+        {
+            public GoogleBooksUnexpectedHtmlException()
+                : base("Google Books returned unexpected HTML content.")
+            {
+            }
+        }
+
+        private sealed class RequestState
+        {
+            private readonly TimeProvider _timeProvider;
+            private long _cooldownUntilTicks;
+
+            public RequestState(TimeProvider timeProvider)
+            {
+                _timeProvider = timeProvider;
+            }
+
+            public DateTime UtcNow => _timeProvider.GetUtcNow().UtcDateTime;
+
+            public DateTime CooldownUntilUtc
+            {
+                get => new DateTime(Interlocked.Read(ref _cooldownUntilTicks), DateTimeKind.Utc);
+                set => Interlocked.Exchange(ref _cooldownUntilTicks, value.Ticks);
+            }
+        }
     }
 
     public class GoogleBooksSearchResponse
     {
-        public int TotalItems { get; set; }
+        public int? TotalItems { get; set; }
         public List<GoogleBooksVolumeResource> Items { get; set; }
     }
 

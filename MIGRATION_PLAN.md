@@ -6,6 +6,20 @@ This document outlines the comprehensive technical plan for migrating Bibliophil
 
 ## Implementation progress snapshots
 
+### November 21, 2026 — FluentMigrator compatibility
+
+[#514](https://github.com/Swartdraak/Bibliophilarr/pull/514) integrated
+FluentMigrator, SQLite and PostgreSQL runner 8.0.1 together on `develop`. The
+application selects the existing SQLite adapter or generic PostgreSQL dialect
+according to the configured database. The upgrade introduces no migration
+definitions.
+
+Independent native validation covered fresh SQLite and PostgreSQL 16 startup,
+v1.1.0 SQLite upgrade, upgrade of a PostgreSQL profile created with
+FluentMigrator 3.3.2, restart, and restoration of backups with the older
+binaries. Preserve matching pre-upgrade backups for rollback. Forced
+interruption recovery remains in [#328](https://github.com/Swartdraak/Bibliophilarr/issues/328).
+
 ### March 26, 2026 — Hardcover metadata expansion and series persistence progress
 
 Hardcover metadata provider fixes deployed and RefreshAuthor triggered for all 430 library
@@ -188,6 +202,22 @@ Validation status for this slice:
 - API tests: pass (`Bibliophilarr.Api.Test`)
 - Core targeted tests: pass for `MetadataProviderOrchestratorFixture` and `ImportListSyncServiceFixture`
 - Import-list edge-case handling updated to avoid adding unresolved external-ID books
+
+### September 2026 — recovery program and active migration tracking
+
+The repository previously closed or deferred dependency migration work without durable successor engineering. The recovery program now keeps the work visible through live GitHub issues and implementation branches rather than a separate status ledger.
+
+Active migration coverage:
+
+- Recovery epic: [#93](https://github.com/Swartdraak/Bibliophilarr/issues/93)
+- Ical.Net migration: [#95](https://github.com/Swartdraak/Bibliophilarr/issues/95)
+- .NET 10 migration: [#96](https://github.com/Swartdraak/Bibliophilarr/issues/96)
+- Workflow modernization: [#97](https://github.com/Swartdraak/Bibliophilarr/issues/97)
+- FluentMigrator train: [#98](https://github.com/Swartdraak/Bibliophilarr/issues/98)
+- Frontend modernization: [#99](https://github.com/Swartdraak/Bibliophilarr/issues/99)
+- .NET 10 compatibility inventory: [#100](https://github.com/Swartdraak/Bibliophilarr/issues/100)
+
+The active Ical.Net migration is a bounded compatibility slice for the calendar feed. The dependency is pinned to 5.2.3 in [src/Directory.Packages.props](src/Directory.Packages.props), the feed uses the 5.x `CalDateTime` constructor semantics, and the generated ICS is validated through a round-trip parse test in the API suite.
 
 ### March 17, 2026 — Open Library provider implementation
 
@@ -785,7 +815,7 @@ Files affected:
 - [AuthorDetailsHeader.js](frontend/src/Author/Details/AuthorDetailsHeader.js) — show format badges
 - [AuthorDetailsSeason.js](frontend/src/Author/Details/AuthorDetailsSeason.js) — per-format status columns
 - [EditAuthorModalContent.js](frontend/src/Author/Edit/EditAuthorModalContent.js) — format profile configuration
-- [AddNewAuthorModal*.js](frontend/src/AddNewItem/) — format profile setup
+- [AddNewAuthorModalContent.js](frontend/src/Search/Author/AddNewAuthorModalContent.js) — format profile setup
 - [bookActions.js](frontend/src/Store/Actions/bookActions.js) — per-format monitoring toggles
 - New: `AuthorFormatProfileEditor.js` component
 
