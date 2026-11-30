@@ -34,6 +34,7 @@ namespace NzbDrone.Core.Books
     {
         private static readonly object[] AdditionLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
         private readonly IAuthorService _authorService;
+        private readonly ICatalogueIdentityRepository _catalogueIdentity;
         private readonly IBookService _bookService;
         private readonly IAuthorMetadataService _authorMetadataService;
         private readonly IAuthorCanonicalizationService _authorCanonicalizationService;
@@ -51,6 +52,7 @@ namespace NzbDrone.Core.Books
                                 IAuthorMetadataService authorMetadataService,
                                 IBookService bookService,
                                 IAuthorCanonicalizationService authorCanonicalizationService,
+                                ICatalogueIdentityRepository catalogueIdentity,
                                 IMetadataProviderOrchestrator orchestrator,
                                 IBuildFileNames fileNameBuilder,
                                 IAddAuthorValidator addAuthorValidator,
@@ -65,6 +67,7 @@ namespace NzbDrone.Core.Books
             _bookService = bookService;
             _authorMetadataService = authorMetadataService;
             _authorCanonicalizationService = authorCanonicalizationService;
+            _catalogueIdentity = catalogueIdentity;
             _orchestrator = orchestrator;
             _fileNameBuilder = fileNameBuilder;
             _addAuthorValidator = addAuthorValidator;
@@ -91,7 +94,9 @@ namespace NzbDrone.Core.Books
             Ensure.That(newAuthor, () => newAuthor).IsNotNull();
 
             var resolved = AddSkyhookData(newAuthor, unattendedLibraryImport, out var incompleteBibliography);
-            return AddResolvedAuthor(resolved.Author, resolved.Bibliography, doRefresh, incompleteBibliography, unattendedLibraryImport);
+            return resolved.ReusedStoredAuthor
+                ? resolved.Author
+                : AddResolvedAuthor(resolved.Author, resolved.Bibliography, doRefresh, incompleteBibliography, unattendedLibraryImport);
         }
 
         public Author AddAuthorWithMetadata(Author newAuthor, AuthorMetadata metadata, bool doRefresh)
@@ -178,11 +183,20 @@ namespace NzbDrone.Core.Books
         public List<Author> AddAuthors(List<Author> newAuthors, bool doRefresh = true)
         {
             var resolved = new List<(Author Author, IReadOnlyList<Book> Bibliography)>();
+            var reused = new List<Author>();
             foreach (var s in newAuthors)
             {
                 try
                 {
-                    resolved.Add(AddSkyhookData(s, false, out _));
+                    var author = AddSkyhookData(s, false, out _);
+                    if (author.ReusedStoredAuthor)
+                    {
+                        reused.Add(author.Author);
+                    }
+                    else
+                    {
+                        resolved.Add((author.Author, author.Bibliography));
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -191,7 +205,8 @@ namespace NzbDrone.Core.Books
             }
 
             var lockIndexes = resolved.Select(candidate => GetAdditionLockIndex(candidate.Author)).Distinct().Order().ToArray();
-            return WithAdditionLocks(lockIndexes, 0, () => AddResolvedAuthors(resolved, doRefresh));
+            return WithAdditionLocks(lockIndexes, 0, () => AddResolvedAuthors(resolved, doRefresh))
+                .Concat(reused).DistinctBy(author => author.Id).ToList();
         }
 
         private static int GetAdditionLockIndex(Author author)
@@ -280,7 +295,7 @@ namespace NzbDrone.Core.Books
             return inserted.Concat(existingMatches).DistinctBy(x => x.Id).ToList();
         }
 
-        private (Author Author, IReadOnlyList<Book> Bibliography) AddSkyhookData(
+        private (Author Author, IReadOnlyList<Book> Bibliography, bool ReusedStoredAuthor) AddSkyhookData(
             Author newAuthor,
             bool deferIncompleteBibliography,
             out MetadataProviderUnavailableException incompleteBibliography)
@@ -298,18 +313,12 @@ namespace NzbDrone.Core.Books
             }
             catch (AuthorNotFoundException)
             {
-                // Only treat as fatal for canonical OpenLibrary IDs; Hardcover and other
-                // provider IDs should fall back gracefully to the data already in hand.
-                if (newAuthor.Metadata.Value.ForeignAuthorId.StartsWith("openlibrary:", StringComparison.OrdinalIgnoreCase))
+                if (FindVerifiedStoredAuthor(normalizedForeignAuthorId) is { } stored)
                 {
-                    _logger.Error("BibliophilarrId {0} was not found, it may have been removed from OpenLibrary.", LogSanitizer.Sanitize(newAuthor.Metadata.Value.ForeignAuthorId));
-
-                    throw new ValidationException(new List<ValidationFailure>
-                    {
-                        new ("ForeignAuthorId", "An author with this ID was not found", newAuthor.Metadata.Value.ForeignAuthorId)
-                    });
+                    return (stored, null, true);
                 }
 
+                RequireLocalFallback(normalizedForeignAuthorId);
                 _logger.Warn("Author metadata lookup returned no results for {0}; using request payload fallback", LogSanitizer.Sanitize(newAuthor.Metadata.Value.ForeignAuthorId));
                 author = BuildFallbackAuthor(newAuthor);
             }
@@ -323,6 +332,12 @@ namespace NzbDrone.Core.Books
             }
             catch (Exception ex)
             {
+                if (FindVerifiedStoredAuthor(normalizedForeignAuthorId) is { } stored)
+                {
+                    return (stored, null, true);
+                }
+
+                RequireLocalFallback(normalizedForeignAuthorId);
                 _logger.Warn(ex, "Author metadata lookup failed for {0}; using request payload fallback", LogSanitizer.Sanitize(newAuthor.Metadata.Value.ForeignAuthorId));
                 author = BuildFallbackAuthor(newAuthor);
             }
@@ -330,7 +345,36 @@ namespace NzbDrone.Core.Books
             var bibliography = author.Books?.Value;
             author.ApplyChanges(newAuthor);
 
-            return (author, bibliography);
+            return (author, bibliography, false);
+        }
+
+        private Author FindVerifiedStoredAuthor(string foreignAuthorId)
+        {
+            var requested = CatalogueIdentityRepository.ParseLegacySource(CatalogueEntityKind.Author, foreignAuthorId, null);
+            if (requested == null)
+            {
+                return null;
+            }
+
+            var stored = _authorService.FindById(foreignAuthorId);
+            return stored is { Id: > 0, AuthorMetadataId: > 0 } &&
+                   _catalogueIdentity.GetSources(CatalogueEntityKind.Author, stored.AuthorMetadataId).Any(source =>
+                       source.Provider == requested.Provider && source.ProviderId == requested.ProviderId &&
+                       CatalogueIdentityRepository.IsVerifiedAuthorSearchEvidence(source.Evidence))
+                ? stored
+                : null;
+        }
+
+        private static void RequireLocalFallback(string foreignAuthorId)
+        {
+            if (CatalogueIdentityRepository.ParseLegacySource(CatalogueEntityKind.Author, foreignAuthorId, null) != null ||
+                foreignAuthorId.StartsWith("openlibrary:", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ValidationException(new List<ValidationFailure>
+                {
+                    new ("ForeignAuthorId", "The provider did not verify an author with this ID")
+                });
+            }
         }
 
         private static string NormalizeForeignAuthorId(string foreignAuthorId)

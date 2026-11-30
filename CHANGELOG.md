@@ -52,6 +52,8 @@ process.
 
 ### Fixed
 
+- Preserve an existing verified author when its provider is unavailable. Hold
+  new provider-backed authors when their source identity cannot be verified.
 - Verify the end of a full Open Library bibliography page before treating its
   reported count as complete.
 - Show cover and portrait images that become available after a detail view has

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using FluentValidation;
 using FluentValidation.Results;
 using Moq;
 using NUnit.Framework;
@@ -68,6 +69,87 @@ namespace NzbDrone.Core.Test.MusicTests
             storedMetadata.ForeignAuthorId.Should().Be(canonicalId);
 
             Author CreateRequest(string name) => new () { Name = name, ForeignAuthorId = canonicalId, Path = Path.Combine(TempFolder, name) };
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void should_hold_a_new_typed_author_when_the_provider_cannot_verify_it(bool bulk, bool unavailable)
+        {
+            const string sourceId = "hardcover:author:989";
+            var service = CreateAddAuthorService();
+            var request = new Author { Name = "Unresolved provider author", ForeignAuthorId = sourceId, Path = Path.Combine(TempFolder, "author") };
+            var failure = unavailable
+                ? (Exception)new MetadataProviderUnavailableException(MetadataProviderOrchestrator.AuthorInfoOperation, sourceId, new InvalidOperationException("Provider unavailable"))
+                : new AuthorNotFoundException(sourceId);
+            Mocker.GetMock<IMetadataProviderOrchestrator>()
+                .Setup(provider => provider.GetAuthorInfo(sourceId, false))
+                .Throws(failure);
+
+            if (bulk)
+            {
+                service.AddAuthors(new List<Author> { request }, false).Should().BeEmpty();
+            }
+            else
+            {
+                Assert.Throws<ValidationException>(() => service.AddAuthor(request, false))
+                    .Errors.Should().ContainSingle().Which.PropertyName.Should().Be("ForeignAuthorId");
+            }
+
+            Db.All<AuthorMetadata>().Should().BeEmpty();
+            Db.All<Author>().Should().BeEmpty();
+            Db.All<AuthorFormatProfile>().Should().BeEmpty();
+            Mocker.GetMock<IEventAggregator>().Verify(events => events.PublishEvent(It.IsAny<AuthorAddedEvent>()), Times.Never());
+        }
+
+        [Test]
+        public void should_reuse_an_existing_verified_author_when_the_provider_returns_no_result()
+        {
+            const string sourceId = "hardcover:author:989";
+            var service = CreateAddAuthorService();
+            var provider = Mocker.GetMock<IMetadataProviderOrchestrator>();
+            provider.Setup(orchestrator => orchestrator.GetAuthorInfo(sourceId, false))
+                .Returns(new Author
+                {
+                    Metadata = new AuthorMetadata
+                    {
+                        ForeignAuthorId = sourceId,
+                        Name = "Verified author",
+                        SortName = "verified author",
+                        NameLastFirst = "author, Verified",
+                        SortNameLastFirst = "author, verified"
+                    }
+                });
+            var original = service.AddAuthor(Request("First request"), false);
+            provider.Setup(orchestrator => orchestrator.GetAuthorInfo(sourceId, false)).Throws(new AuthorNotFoundException(sourceId));
+
+            var stored = service.AddAuthor(Request("Second request"), false);
+            var bulk = service.AddAuthors(new List<Author> { Request("Third request") }, false);
+
+            stored.Id.Should().Be(original.Id);
+            stored.Path.Should().Be(original.Path);
+            bulk.Should().ContainSingle().Which.Id.Should().Be(original.Id);
+            Db.All<Author>().Should().ContainSingle();
+            Db.All<AuthorMetadata>().Should().ContainSingle().Which.Name.Should().Be("Verified author");
+
+            Author Request(string name) => new Author { Name = name, ForeignAuthorId = sourceId, Path = Path.Combine(TempFolder, name) };
+        }
+
+        [Test]
+        public void should_keep_local_author_creation_when_the_provider_returns_no_result()
+        {
+            const string localId = "local:author:fixture";
+            var service = CreateAddAuthorService();
+            Mocker.GetMock<IMetadataProviderOrchestrator>()
+                .Setup(provider => provider.GetAuthorInfo(localId, false))
+                .Throws(new AuthorNotFoundException(localId));
+            var request = new Author { Name = "Manual author", ForeignAuthorId = localId, Path = Path.Combine(TempFolder, "local") };
+
+            var added = service.AddAuthor(request, false);
+
+            added.Id.Should().BePositive();
+            Db.All<AuthorMetadata>().Should().ContainSingle().Which.ForeignAuthorId.Should().Be(localId);
         }
 
         [TestCase("OL12345A", "openlibrary:author:OL12345A", true)]
@@ -301,6 +383,7 @@ namespace NzbDrone.Core.Test.MusicTests
             Mocker.SetConstant<IAuthorMetadataRepository>(Mocker.Resolve<AuthorMetadataRepository>());
             Mocker.SetConstant<IAuthorService>(Mocker.Resolve<AuthorService>());
             Mocker.SetConstant<IAuthorMetadataService>(Mocker.Resolve<AuthorMetadataService>());
+            Mocker.SetConstant<ICatalogueIdentityRepository>(Mocker.Resolve<CatalogueIdentityRepository>());
             Mocker.SetConstant<IAuthorCanonicalizationService>(Mocker.Resolve<AuthorCanonicalizationService>());
             Mocker.GetMock<IAddAuthorValidator>()
                 .Setup(validator => validator.Validate(It.IsAny<Author>()))
