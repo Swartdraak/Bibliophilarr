@@ -660,6 +660,13 @@ namespace NzbDrone.Core.MediaFiles.BookImport
                                 progress.ReportedTotal);
                         }
                         else if (unattended && bibliographyUnavailable &&
+                                 e is MetadataProviderUnavailableException { AuthoritativeBibliographyBoundaryUnverified: true })
+                        {
+                            _logger.Error(
+                                "Library import held with {0}: Open Library did not confirm the end of the author works feed.",
+                                LibraryImportHoldReason.AuthorBibliographyUnavailable);
+                        }
+                        else if (unattended && bibliographyUnavailable &&
                                  e is MetadataProviderUnavailableException { AuthoritativeBibliographyMissingWorkTitle: true } untitled &&
                                  MetadataProviderOrchestrator.InferProviderFromScopedId(untitled.EntityId) is { } titleProvider)
                         {

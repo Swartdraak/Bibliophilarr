@@ -73,6 +73,11 @@ When recovery stops, the event log records the failed check and the distinct and
 reported work counts. The incomplete response leaves existing catalogue data
 intact and may leave a new unattended import in Unmapped Files.
 
+When a full Open Library works page reaches its reported total, Bibliophilarr
+checks the next page of the exact author feed. A small additional set of uniquely
+identified and exclusively credited works is accepted only after a confirmed empty
+page. An uncertain end to the feed preserves the existing bibliography.
+
 Book refresh suppresses automatic cleanup during a degraded provider window.
 Under healthy conditions, the separate cleanup path for existing provider-backed
 books requires a repeated miss and only considers books that were added

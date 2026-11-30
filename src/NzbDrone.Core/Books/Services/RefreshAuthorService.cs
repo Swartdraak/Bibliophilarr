@@ -114,7 +114,8 @@ namespace NzbDrone.Core.Books
                 _logger.Warn(message, LogSanitizer.Sanitize(foreignId));
                 return null;
             }
-            catch (MetadataProviderUnavailableException ex) when (!ex.AuthorBibliographyProgress.HasValue && !ex.AuthoritativeBibliographyMissingWorkTitle)
+            catch (MetadataProviderUnavailableException ex) when (!ex.AuthorBibliographyProgress.HasValue && !ex.AuthoritativeBibliographyMissingWorkTitle &&
+                !ex.AuthoritativeBibliographyBoundaryUnverified)
             {
                 if (ex.Operation == MetadataProviderOrchestrator.AuthorInfoOperation && ex.EntityId == foreignId &&
                     ex.InnerException is TooManyRequestsException { HardcoverCooldownUntilUtc: not null } &&
@@ -184,6 +185,14 @@ namespace NzbDrone.Core.Books
                     progress.PageOffset,
                     progress.DistinctEntries,
                     progress.ReportedTotal);
+                return;
+            }
+
+            if (error is MetadataProviderUnavailableException { AuthoritativeBibliographyBoundaryUnverified: true })
+            {
+                _logger.Error(
+                    "Open Library did not confirm the end of the works feed for local author {0}. Keeping the existing author and metadata.",
+                    author.Id);
                 return;
             }
 

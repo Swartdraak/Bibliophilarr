@@ -751,6 +751,132 @@ namespace NzbDrone.Core.Test.MetadataSource.OpenLibrary
             _clientMock.Verify(client => client.GetWork(It.IsAny<string>()), stableLastPage ? Times.Once() : Times.Never());
         }
 
+        [TestCase("confirmed complete", 100)]
+        [TestCase("understated count", 101)]
+        [TestCase("stale search title", 101)]
+        [TestCase("wrong author credit", 0)]
+        [TestCase("shared author credit", 0)]
+        [TestCase("wrong author link", 0)]
+        [TestCase("wrong response offset", 0)]
+        [TestCase("duplicate work", 0)]
+        [TestCase("non-work type", 0)]
+        [TestCase("unusable title", 0)]
+        [TestCase("changed total", 0)]
+        [TestCase("oversized tail", 0)]
+        [TestCase("tail unavailable", 0)]
+        [TestCase("terminal unavailable", 0)]
+        [TestCase("terminal still contains works", 0)]
+        public void get_author_info_should_confirm_the_authoritative_feed_boundary_after_a_full_page(string scenario, int expectedCount)
+        {
+            const string authorId = "OL26320A";
+            const string authorKey = "/authors/" + authorId;
+            const int reportedTotal = 100;
+            var initial = BuildSearchDocs(100, 1)
+                .Select(doc => new OlWorkResource { Key = doc.Key, Title = doc.Title }).ToList();
+            var continued = BuildWork();
+            continued.Key = "/works/OL101W";
+            continued.Type = new OlKeyRef { Key = "/type/work" };
+            var tail = new OlAuthorWorksResponse
+            {
+                Size = reportedTotal,
+                Links = new OlAuthorWorksLinks { Author = authorKey, Self = authorKey + "/works.json?limit=100&offset=100" },
+                Entries = new List<OlWorkResource> { continued }
+            };
+            var end = new OlAuthorWorksResponse
+            {
+                Size = reportedTotal,
+                Links = new OlAuthorWorksLinks { Author = authorKey, Self = authorKey + "/works.json?limit=100&offset=101" }
+            };
+
+            switch (scenario)
+            {
+                case "confirmed complete":
+                    tail.Entries.Clear();
+                    break;
+                case "wrong author credit":
+                    continued.Authors[0].Author.Key = "/authors/OL999A";
+                    break;
+                case "shared author credit":
+                    continued.Authors.Add(new OlWorkAuthorEntry
+                    {
+                        Type = new OlKeyRef { Key = "/type/author_role" },
+                        Author = new OlKeyRef { Key = "/authors/OL999A" }
+                    });
+                    break;
+                case "stale search title":
+                    var indexed = BuildSearchDocs(1, 101);
+                    indexed[0].Title = "A different indexed title";
+                    _clientMock.Setup(client => client.Search("author_key:OL26320A", 100, 0))
+                        .Returns(new OlSearchResponse { NumFound = 1, NumFoundExact = true, Docs = indexed });
+                    break;
+                case "wrong author link":
+                    tail.Links.Author = "/authors/OL999A";
+                    break;
+                case "wrong response offset":
+                    tail.Links.Self = authorKey + "/works.json?limit=100&offset=0";
+                    break;
+                case "duplicate work":
+                    continued.Key = initial[0].Key;
+                    break;
+                case "non-work type":
+                    continued.Type.Key = "/type/edition";
+                    break;
+                case "unusable title":
+                    continued.Title = " ";
+                    break;
+                case "changed total":
+                    tail.Size++;
+                    break;
+                case "oversized tail":
+                    tail.Entries = Enumerable.Repeat(continued, 7).ToList();
+                    break;
+                case "tail unavailable":
+                    tail = null;
+                    break;
+                case "terminal unavailable":
+                    end = null;
+                    break;
+                case "terminal still contains works":
+                    end.Entries.Add(continued);
+                    break;
+            }
+
+            _clientMock.Setup(client => client.GetAuthor(authorId, true)).Returns(BuildAuthor());
+            _clientMock.Setup(client => client.GetAuthorWorks(authorId, 100, 0))
+                .Returns(new OlAuthorWorksResponse { Size = reportedTotal, Entries = initial });
+            _clientMock.Setup(client => client.GetAuthorWorks(authorId, 100, 100)).Returns(tail);
+            _clientMock.Setup(client => client.GetAuthorWorks(authorId, 100, 101)).Returns(end);
+
+            if (expectedCount > 0)
+            {
+                var books = Subject.GetAuthorInfo("openlibrary:author:" + authorId).Books.Value;
+
+                books.Should().HaveCount(expectedCount);
+                if (expectedCount > reportedTotal)
+                {
+                    var book = books.Single(book => book.OpenLibraryWorkId == "OL101W");
+                    book.VerifiedOpenLibraryAuthorId.Should().Be(authorId);
+                    book.Title.Should().Be(continued.Title);
+                }
+            }
+            else
+            {
+                var lookup = () => Subject.GetAuthorInfo("openlibrary:author:" + authorId);
+                var failure = lookup.Should().Throw<MetadataProviderUnavailableException>().Which;
+                failure.AuthoritativeBibliographyIncomplete.Should().BeTrue();
+                failure.AuthoritativeBibliographyBoundaryUnverified.Should().BeTrue();
+                failure.AuthoritativeBibliographyEndedEarly.Should().BeFalse();
+                failure.AuthorBibliographyProgress.Should().BeNull();
+                _clientMock.Verify(client => client.Search(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>()), Times.Never());
+            }
+
+            _clientMock.Verify(client => client.GetAuthorWorks(authorId, 100, 100), Times.Once());
+            _clientMock.Verify(client => client.GetAuthorWorks(authorId, 100, 101),
+                scenario is "understated count" or "stale search title" or "terminal unavailable" or "terminal still contains works" ? Times.Once() : Times.Never());
+            _clientMock.Verify(client => client.GetWork(It.IsAny<string>()), Times.Never());
+            _clientMock.Verify(client => client.GetWorkEditions(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>()), Times.Never());
+        }
+
         [TestCase("all verified", true)]
         [TestCase("last work has a different author", false)]
         [TestCase("last work is unavailable", false)]

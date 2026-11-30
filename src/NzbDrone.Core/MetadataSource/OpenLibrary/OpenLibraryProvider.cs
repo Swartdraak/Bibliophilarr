@@ -31,6 +31,8 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
         ISearchForSupplementalAuthor,
         ISearchForNewEntity
     {
+        private const int AuthorWorksPageSize = 100;
+
         // ── IMetadataProvider ────────────────────────────────────────────────
         public string ProviderName => "OpenLibrary";
         public int Priority => 2;
@@ -89,7 +91,7 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
                 throw new NzbDrone.Core.Exceptions.AuthorNotFoundException(foreignAuthorId);
             }
 
-            var (works, recoveryDocs) = GetAuthorWorkEntries(normalizedAuthorId, authorResource.Key == $"/authors/{normalizedAuthorId}");
+            var (works, recoveryDocs, boundaryWorkIds) = GetAuthorWorkEntries(normalizedAuthorId, authorResource.Key == $"/authors/{normalizedAuthorId}");
             var workDocsById = (recoveryDocs ?? GetAuthorWorkSearchDocs(normalizedAuthorId))
                 .Where(x => x?.Key.IsNotNullOrWhiteSpace() == true)
                 .GroupBy(x => NormalizeWorkId(x.Key))
@@ -97,7 +99,7 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
                 .ToDictionary(x => x.Key, x => x.First());
 
             var books = works
-                .Select(work => MapAuthorWorkToBook(work, authorResource, metadata, workDocsById))
+                .Select(work => MapAuthorWorkToBook(work, authorResource, metadata, workDocsById, boundaryWorkIds))
                 .Where(book => book != null)
                 .DistinctBy(b => b.ForeignBookId)
                 .ToList();
@@ -176,16 +178,17 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
             return series.OrderBy(x => x.Title).ToList();
         }
 
-        private (List<OlWorkResource> Works, List<OlSearchDoc> RecoveryDocs) GetAuthorWorkEntries(string normalizedAuthorId, bool exactAuthor)
+        private (List<OlWorkResource> Works, List<OlSearchDoc> RecoveryDocs, HashSet<string> BoundaryWorkIds) GetAuthorWorkEntries(string normalizedAuthorId, bool exactAuthor)
         {
             int? initialTotal = null;
             var stableTotal = true;
             List<OlSearchDoc> recoveryDocs = null;
+            var boundaryWorkIds = new HashSet<string>(StringComparer.Ordinal);
             var works = ReadAuthorPages(
                 normalizedAuthorId,
                 offset =>
                 {
-                    var response = _client.GetAuthorWorks(normalizedAuthorId, 100, offset);
+                    var response = _client.GetAuthorWorks(normalizedAuthorId, AuthorWorksPageSize, offset);
                     if (response != null)
                     {
                         initialTotal ??= response.Size;
@@ -211,9 +214,63 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
                     }
 
                     return result == AuthorWorkGapRecovery.Recovered;
-                });
+                },
+                qualifyCompletion: exactAuthor
+                    ? (entries, offset, total, pageSize) => pageSize < AuthorWorksPageSize ||
+                        (stableTotal && TryQualifyAuthorWorksBoundary(normalizedAuthorId, entries, offset, total, boundaryWorkIds))
+                    : null);
 
-            return (works, recoveryDocs);
+            return (works, recoveryDocs, boundaryWorkIds);
+        }
+
+        private bool TryQualifyAuthorWorksBoundary(string authorId, List<OlWorkResource> works, int offset, int total, HashSet<string> boundaryWorkIds)
+        {
+            const int maxAdditionalWorks = 6;
+            var expectedAuthor = $"/authors/{authorId}";
+            var known = works.Select(work => GetExactAuthorWorksKey(work?.Key)).ToHashSet(StringComparer.Ordinal);
+            if (known.Contains(null) || known.Count != offset)
+            {
+                return false;
+            }
+
+            try
+            {
+                // The works feed and its reported total come from different upstream stores.
+                var tail = _client.GetAuthorWorks(authorId, AuthorWorksPageSize, offset);
+                if (!IsQualifiedAuthorWorksPage(tail, expectedAuthor, total, offset) ||
+                    tail.Entries.Count > maxAdditionalWorks ||
+                    tail.Entries.Any(work => work?.Type?.Key != "/type/work" || work.Title.IsNullOrWhiteSpace() ||
+                        !HasExclusiveAuthorCredit(work, authorId) ||
+                        GetExactAuthorWorksKey(work.Key) is not { } key || !known.Add(key)))
+                {
+                    return false;
+                }
+
+                if (tail.Entries.Count > 0)
+                {
+                    var end = _client.GetAuthorWorks(authorId, AuthorWorksPageSize, offset + tail.Entries.Count);
+                    if (!IsQualifiedAuthorWorksPage(end, expectedAuthor, total, offset + tail.Entries.Count) || end.Entries.Count != 0)
+                    {
+                        return false;
+                    }
+
+                    works.AddRange(tail.Entries);
+                    boundaryWorkIds.UnionWith(tail.Entries.Select(work => GetExactAuthorWorksKey(work.Key)));
+                }
+
+                return true;
+            }
+            catch (Exception ex) when (ex is OpenLibraryException or WebException or HttpRequestException)
+            {
+                return false;
+            }
+        }
+
+        private static bool IsQualifiedAuthorWorksPage(OlAuthorWorksResponse response, string expectedAuthor, int total, int offset)
+        {
+            return response?.Entries != null && response.Size == total &&
+                   response.Links?.Author == expectedAuthor && response.Links.Next == null &&
+                   response.Links.Self == FormattableString.Invariant($"{expectedAuthor}/works.json?limit={AuthorWorksPageSize}&offset={offset}");
         }
 
         private enum AuthorWorkGapRecovery
@@ -358,13 +415,15 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
                                                   Func<int, (List<T> Entries, int? Total)> fetchPage,
                                                   Func<T, string> getKey,
                                                   bool authoritative = false,
-                                                  Func<List<T>, int, bool> recoverGap = null)
+                                                  Func<List<T>, int, bool> recoverGap = null,
+                                                  Func<List<T>, int, int, int, bool> qualifyCompletion = null)
         {
             var results = new List<T>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var offset = 0;
             var total = 0;
             var endedEarly = false;
+            var unverifiedBoundary = false;
             var confirmedEmptyPage = false;
 
             try
@@ -422,6 +481,12 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
                     offset += page.Count;
                     if (total > 0 && seen.Count >= total)
                     {
+                        unverifiedBoundary = qualifyCompletion?.Invoke(results, offset, total, page.Count) == false;
+                        if (unverifiedBoundary)
+                        {
+                            throw new InvalidOperationException("Open Library could not confirm the end of the author works feed.");
+                        }
+
                         return results;
                     }
                 }
@@ -433,14 +498,16 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
                     $"openlibrary:author:{authorId}",
                     ex,
                     authoritative && endedEarly,
-                    endedEarly ? (offset, seen.Count, total) : null);
+                    endedEarly ? (offset, seen.Count, total) : null,
+                    authoritativeBibliographyBoundaryUnverified: unverifiedBoundary);
             }
         }
 
         private Book MapAuthorWorkToBook(OlWorkResource work,
                                          OlAuthorResource authorResource,
                                          AuthorMetadata metadata,
-                                         IReadOnlyDictionary<string, OlSearchDoc> searchDocsById)
+                                         IReadOnlyDictionary<string, OlSearchDoc> searchDocsById,
+                                         IReadOnlySet<string> boundaryWorkIds)
         {
             var workBook = OpenLibraryMapper.MapWorkToBook(work, authorResource);
             if (workBook == null)
@@ -451,7 +518,8 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
             var book = workBook;
             var normalizedWorkId = NormalizeWorkId(work?.Key);
 
-            if (normalizedWorkId.IsNotNullOrWhiteSpace() && searchDocsById.TryGetValue(normalizedWorkId, out var searchDoc))
+            if (normalizedWorkId.IsNotNullOrWhiteSpace() && searchDocsById.TryGetValue(normalizedWorkId, out var searchDoc) &&
+                (!boundaryWorkIds.Contains(normalizedWorkId) || string.Equals(work.Title, searchDoc.Title, StringComparison.OrdinalIgnoreCase)))
             {
                 book = OpenLibraryMapper.MapSearchDocToBook(searchDoc) ?? workBook;
             }
