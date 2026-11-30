@@ -166,7 +166,9 @@ gh workflow run "Metadata Migration Dry Run" \
 1. Promote `develop` to `staging` through a pull request. Promote `staging`
    to `main` through a second pull request after its checks and readiness
    criteria pass.
-2. Review the latest readiness, branch-policy, and operational drift artifacts.
+2. Review readiness, branch-policy, and operational drift artifacts. Run the
+   readiness report on demand for the release candidate when the weekly report
+   predates it.
 3. Tag the release: `git tag v<major>.<minor>.<patch> && git push origin v<major>.<minor>.<patch>`.
 4. `release.yml` triggers automatically on the tag push: builds all platform binaries and publishes a GitHub Release with artifacts and SHA256 checksums.
 5. `npm-publish.yml` triggers automatically on the same tag push and publishes the launcher to npmjs.org.
@@ -181,6 +183,24 @@ to GitHub prereleases, npm `next`, and versioned GHCR tags.
 
 For manual publication, dispatch from the exact tagged commit on `main`.
 The main-branch Docker build-only dispatch can still run before tagging.
+
+The internal `release-assets` transfer bundle expires after seven days.
+Public release downloads and the separate upgrade receipts follow their own
+retention settings. Use the published release for archived customer packages.
+
+## GitHub usage
+
+Batch each pull request's initial commit and metadata. Workflows cancel
+superseded runs for the same pull request. Check the latest required result
+for that candidate before retrying. Keep the integrated staging rehearsal and
+release checks for the exact approved commit.
+
+GitHub Actions runs and Copilot code reviews have separate usage accounting.
+Check both repository rules and the account's automatic review preference
+before requesting a Copilot review or making a draft ready. Use the local
+review and validation workflow when premium usage is constrained.
+[GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) ·
+[Copilot review settings](https://docs.github.com/en/copilot/how-tos/copilot-on-github/set-up-copilot/configure-code-review)
 
 ## Update branch configuration
 

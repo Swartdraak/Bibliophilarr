@@ -46,11 +46,26 @@ on:
       - main
       - staging
       - develop
+    paths:
+      - 'src/**'
+      - 'frontend/**'
+      - 'distribution/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'global.json'
+      - 'build.sh'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.github/workflows/app-smoke-execution.yml'
   push:
     branches:
       - main
       - develop
       - staging
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

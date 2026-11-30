@@ -7,6 +7,11 @@ process.
 
 ## [Unreleased]
 
+### Changed
+
+- Cancel superseded PR runs and group routine dependency updates. Keep the
+  required checks and release rehearsals for the candidate being promoted.
+
 ## [2.0.0]
 
 Native builds target .NET 10 and apply new catalogue and profile migrations.

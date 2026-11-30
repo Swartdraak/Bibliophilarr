@@ -15,6 +15,15 @@ updates:
     labels:
       - "area:dependencies"
     target-branch: "develop"
+    groups:
+      runtime-minor-and-patch:
+        applies-to: version-updates
+        dependency-type: production
+        update-types: [minor, patch]
+      development-minor-and-patch:
+        applies-to: version-updates
+        dependency-type: development
+        update-types: [minor, patch]
 
   - package-ecosystem: "nuget"
     directory: "/src"
@@ -23,6 +32,10 @@ updates:
     labels:
       - "area:dependencies"
     target-branch: "develop"
+    groups:
+      nuget-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
     ignore:
       # Runtime-family changes need a coordinated .NET migration.
       - dependency-name: "Microsoft.AspNetCore.SignalR.Client"
@@ -47,6 +60,10 @@ updates:
     labels:
       - "area:dependencies"
     target-branch: "develop"
+    groups:
+      actions-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
 
   - package-ecosystem: "docker"
     directory: "/"

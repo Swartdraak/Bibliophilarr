@@ -176,4 +176,5 @@ jobs:
         with:
           name: release-assets
           path: release-assets/*
+          retention-days: 7
           if-no-files-found: error
