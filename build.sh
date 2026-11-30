@@ -164,10 +164,6 @@ PackageLinux()
 
     PackageFiles "$folder" "$framework" "$runtime"
 
-    echo "Removing Service helpers"
-    rm -f $folder/ServiceUninstall.*
-    rm -f $folder/ServiceInstall.*
-
     echo "Removing $APP_WINDOWS_NAME"
     rm "$folder/$APP_WINDOWS_NAME".*
 
@@ -191,10 +187,6 @@ PackageMacOS()
     local folder=$artifactsFolder/$runtime/$framework/$APP_INTERNAL_NAME
 
     PackageFiles "$folder" "$framework" "$runtime"
-
-    echo "Removing Service helpers"
-    rm -f $folder/ServiceUninstall.*
-    rm -f $folder/ServiceInstall.*
 
     echo "Removing $APP_WINDOWS_NAME"
     rm "$folder/$APP_WINDOWS_NAME".*
@@ -242,6 +234,12 @@ PackageWindows()
     local folder=$artifactsFolder/$runtime/$framework/$APP_INTERNAL_NAME
     
     PackageFiles "$folder" "$framework" "$runtime"
+
+    echo "Adding standalone Service helpers"
+    local helper
+    for helper in ServiceInstall ServiceUninstall; do
+        cp "$outputFolder/service-helpers/$helper/$framework/$runtime/publish/$helper".* "$folder/"
+    done
 
     echo "Removing $APP_MONO_NAME"
     rm -f "$folder/$APP_MONO_NAME".*
@@ -317,9 +315,25 @@ PackageTests()
 {
     local framework="$1"
     local runtime="$2"
+    local testPublishFolder="$testPackageFolder/$framework/$runtime/publish"
+    local sourceFile
+    local sourceFixtures=(
+        src/Bibliophilarr.sln
+        src/Bibliophilarr.Api.V1/openapi.json
+        src/Directory.Build.props
+        src/Directory.Packages.props
+        src/NzbDrone.Common/Composition/AssemblyLoader.cs
+        src/NzbDrone.Console/Bibliophilarr.Console.csproj
+    )
 
-    mkdir -p "$testPackageFolder/$framework/$runtime/publish"
-    cp test.sh "$testPackageFolder/$framework/$runtime/publish"
+    mkdir -p "$testPublishFolder"
+    cp test.sh src/coverlet.runsettings "$testPublishFolder"
+
+    # Repository contract tests resolve these inputs relative to an ancestor of the assemblies.
+    for sourceFile in "${sourceFixtures[@]}"; do
+        mkdir -p "$testPublishFolder/$(dirname "$sourceFile")"
+        cp "$sourceFile" "$testPublishFolder/$sourceFile"
+    done
 
     rm -f $testPackageFolder/$framework/$runtime/*.log.config
 

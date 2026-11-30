@@ -63,6 +63,7 @@ namespace NzbDrone.Core.MetadataSource.Inventaire
 
             request.RateLimitKey = ProviderName;
             request.RequestTimeout = TimeSpan.FromSeconds(Math.Max(5, _configService.MetadataProviderTimeoutSeconds));
+            request.DiscardNonOkResponseBody = true;
 
             var response = _httpClient.Get<InventaireSearchResponse>(request);
             var results = response.Resource?.Results ?? new List<InventaireSearchResult>();
@@ -195,7 +196,7 @@ namespace NzbDrone.Core.MetadataSource.Inventaire
 
         private static void AddAuthorImage(AuthorMetadata authorMetadata, InventaireSearchResult result)
         {
-            var url = FirstNonEmpty(result?.AuthorImage, result?.Picture, result?.ImageUrl);
+            var url = result.AuthorImage;
             if (url.IsNullOrWhiteSpace())
             {
                 return;

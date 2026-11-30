@@ -13,6 +13,7 @@ import TableRow from 'Components/Table/TableRow';
 import Tooltip from 'Components/Tooltip/Tooltip';
 import { icons, kinds, sizes, tooltipPositions } from 'Helpers/Props';
 import formatCustomFormatScore from 'Utilities/Number/formatCustomFormatScore';
+import translate from 'Utilities/String/translate';
 import HistoryDetailsModal from './Details/HistoryDetailsModal';
 import HistoryEventTypeCell from './HistoryEventTypeCell';
 import styles from './HistoryRow.css';
@@ -104,6 +105,7 @@ class HistoryRow extends Component {
               return (
                 <TableRowCell key={name}>
                   <AuthorNameLink
+                    canonicalId={author.canonicalId}
                     titleSlug={author.titleSlug}
                     authorName={author.authorName}
                   />
@@ -115,6 +117,7 @@ class HistoryRow extends Component {
               return (
                 <TableRowCell key={name}>
                   <BookTitleLink
+                    canonicalId={book.canonicalId}
                     titleSlug={book.titleSlug}
                     title={book.title}
                     disambiguation={book.disambiguation}
@@ -143,7 +146,7 @@ class HistoryRow extends Component {
 
               return (
                 <TableRowCell key={name}>
-                  {qualityId !== null ? (
+                  {qualityId === null ? null : (
                     <Label
                       kind={kinds.DEFAULT}
                       size={sizes.SMALL}
@@ -155,7 +158,7 @@ class HistoryRow extends Component {
                       />
                       {' '}{formatShort}
                     </Label>
-                  ) : null}
+                  )}
                 </TableRowCell>
               );
             }
@@ -249,6 +252,7 @@ class HistoryRow extends Component {
                   <div className={styles.actionContents}>
                     <IconButton
                       name={icons.INFO}
+                      title={translate('HistoryEventDetails')}
                       onPress={this.onDetailsPress}
                     />
                   </div>

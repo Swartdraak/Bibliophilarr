@@ -4,6 +4,7 @@ using System.Linq;
 using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Books.Events;
+using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Parser;
@@ -18,9 +19,12 @@ namespace NzbDrone.Core.Books
         List<Book> GetNextBooksByAuthorMetadataId(IEnumerable<int> authorMetadataIds);
         List<Book> GetLastBooksByAuthorMetadataId(IEnumerable<int> authorMetadataIds);
         List<Book> GetBooksByAuthorMetadataId(int authorMetadataId);
+        List<Book> GetSharedBooksByAuthorMetadataId(int authorMetadataId);
+        void RecordHardcoverAuthorCredits(int authorMetadataId, int providerAuthorId, List<string> foreignBookIds);
         List<Book> GetBooksForRefresh(int authorMetadataId, List<string> foreignIds);
         List<Book> GetBooksByFileIds(IEnumerable<int> fileIds);
         Book AddBook(Book newBook, bool doRefresh = true);
+        Book AddBookWithNewAuthor(Book book, Author author, IReadOnlyList<AuthorFormatProfile> profiles, bool doRefresh);
         Book FindById(string foreignId);
         Book FindBySlug(string titleSlug);
         Book FindByTitle(int authorMetadataId, string title);
@@ -39,6 +43,7 @@ namespace NzbDrone.Core.Books
         List<Book> BooksBetweenDates(DateTime start, DateTime end, bool includeUnmonitored);
         List<Book> AuthorBooksBetweenDates(Author author, DateTime start, DateTime end, bool includeUnmonitored);
         void InsertMany(List<Book> books);
+        List<Book> InsertBibliographyWorks(List<Book> books);
         void UpdateMany(List<Book> books);
         void DeleteMany(List<Book> books);
         void SetAddOptions(IEnumerable<Book> books);
@@ -50,17 +55,23 @@ namespace NzbDrone.Core.Books
     {
         private readonly IBookRepository _bookRepository;
         private readonly IEditionService _editionService;
+        private readonly IAuthorService _authorService;
         private readonly IEventAggregator _eventAggregator;
+        private readonly IConfigService _configService;
         private readonly Logger _logger;
 
         public BookService(IBookRepository bookRepository,
                            IEditionService editionService,
+                           IAuthorService authorService,
                            IEventAggregator eventAggregator,
+                           IConfigService configService,
                            Logger logger)
         {
             _bookRepository = bookRepository;
             _editionService = editionService;
+            _authorService = authorService;
             _eventAggregator = eventAggregator;
+            _configService = configService;
             _logger = logger;
         }
 
@@ -71,24 +82,43 @@ namespace NzbDrone.Core.Books
                 throw new InvalidOperationException("Cannot insert book with AuthorMetadataId = 0");
             }
 
-            _bookRepository.Upsert(newBook);
-
-            var editions = newBook.Editions.Value;
-            editions.ForEach(x => x.BookId = newBook.Id);
-
-            _editionService.InsertMany(editions.Where(x => x.Id == 0).ToList());
-            _editionService.SetMonitored(editions.FirstOrDefault(x => x.Monitored) ?? editions.First());
+            if (newBook.Id > 0)
+            {
+                var selected = newBook.GetPreferredEdition();
+                newBook.Editions = _editionService.AddEditionsForExistingBook(newBook, selected, _configService.EnableDualFormatTracking);
+            }
+            else
+            {
+                _bookRepository.InsertWithEditions(newBook);
+            }
 
             _eventAggregator.PublishEvent(new BookAddedEvent(GetBook(newBook.Id), doRefresh));
 
             return newBook;
         }
 
+        public Book AddBookWithNewAuthor(Book book, Author author, IReadOnlyList<AuthorFormatProfile> profiles, bool doRefresh)
+        {
+            book.Author = author;
+            _bookRepository.InsertWithNewAuthor(book, author, profiles);
+            _authorService.PublishAuthorAdded(author.Id, false);
+            _eventAggregator.PublishEvent(new BookAddedEvent(GetBook(book.Id), doRefresh));
+            return book;
+        }
+
         public void DeleteBook(int bookId, bool deleteFiles, bool addImportListExclusion = false)
         {
             var book = _bookRepository.Get(bookId);
             book.Author.LazyLoad();
-            _bookRepository.Delete(bookId);
+            if (deleteFiles)
+            {
+                _bookRepository.Delete(bookId);
+            }
+            else
+            {
+                _bookRepository.DeleteKeepingFiles(new[] { bookId });
+            }
+
             _eventAggregator.PublishEvent(new BookDeletedEvent(book, deleteFiles, addImportListExclusion));
         }
 
@@ -209,6 +239,16 @@ namespace NzbDrone.Core.Books
             return _bookRepository.GetBooksByAuthorMetadataId(authorMetadataId).ToList();
         }
 
+        public List<Book> GetSharedBooksByAuthorMetadataId(int authorMetadataId)
+        {
+            return _bookRepository.GetSharedBooksByAuthorMetadataId(authorMetadataId);
+        }
+
+        public void RecordHardcoverAuthorCredits(int authorMetadataId, int providerAuthorId, List<string> foreignBookIds)
+        {
+            _bookRepository.RecordHardcoverAuthorCredits(authorMetadataId, providerAuthorId, foreignBookIds);
+        }
+
         public List<Book> GetBooksForRefresh(int authorMetadataId, List<string> foreignIds)
         {
             return _bookRepository.GetBooksForRefresh(authorMetadataId, foreignIds);
@@ -260,12 +300,22 @@ namespace NzbDrone.Core.Books
 
         public void InsertMany(List<Book> books)
         {
+            EnsureAuthorsForInsert(books);
+            _bookRepository.InsertMany(books);
+        }
+
+        public List<Book> InsertBibliographyWorks(List<Book> books)
+        {
+            EnsureAuthorsForInsert(books);
+            return _bookRepository.InsertBibliographyWorks(books);
+        }
+
+        private static void EnsureAuthorsForInsert(List<Book> books)
+        {
             if (books.Any(x => x.AuthorMetadataId == 0))
             {
                 throw new InvalidOperationException("Cannot insert book with AuthorMetadataId = 0");
             }
-
-            _bookRepository.InsertMany(books);
         }
 
         public void UpdateMany(List<Book> books)
@@ -276,7 +326,11 @@ namespace NzbDrone.Core.Books
         public void DeleteMany(List<Book> books)
         {
             _bookRepository.DeleteMany(books);
+            PublishDeleted(books);
+        }
 
+        private void PublishDeleted(List<Book> books)
+        {
             foreach (var book in books)
             {
                 _eventAggregator.PublishEvent(new BookDeletedEvent(book, false, false));
@@ -334,7 +388,20 @@ namespace NzbDrone.Core.Books
         public void Handle(AuthorDeletedEvent message)
         {
             var books = GetBooksByAuthorMetadataId(message.Author.AuthorMetadataId);
-            DeleteMany(books);
+            foreach (var book in books)
+            {
+                book.Author = message.Author;
+            }
+
+            if (message.DeleteFiles)
+            {
+                DeleteMany(books);
+            }
+            else
+            {
+                _bookRepository.DeleteKeepingFiles(books.Select(book => book.Id));
+                PublishDeleted(books);
+            }
         }
     }
 }

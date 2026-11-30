@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 using Bibliophilarr.Http;
+using Bibliophilarr.Http.ErrorManagement;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using NLog;
@@ -12,6 +14,7 @@ using NzbDrone.Core.Books.Events;
 using NzbDrone.Core.Datastore.Events;
 using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.MediaCover;
 using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.MediaFiles.Events;
@@ -40,6 +43,7 @@ namespace Bibliophilarr.Api.V1.Books
         private const int DefaultPageSize = 100;
         private const int MaxPageSize = 1000;
         private const int LargeLibraryWarningThreshold = 5000;
+        private const int ArtworkEditionBatchSize = 400;
         private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
         protected readonly IAuthorService _authorService;
@@ -67,6 +71,7 @@ namespace Bibliophilarr.Api.V1.Books
             _addBookService = addBookService;
 
             PostValidator.RuleFor(s => s.ForeignBookId).NotEmpty();
+            PostValidator.RuleForEach(s => s.Editions).NotNull();
 
             // Issue #276: the Author-scoped rules below dereference s.Author, which is
             // null for a payload that omits the nested Author object (the simple
@@ -89,7 +94,8 @@ namespace Bibliophilarr.Api.V1.Books
             [FromQuery] string titleSlug,
             [FromQuery] bool includeAllAuthorBooks = false,
             [FromQuery] int? page = null,
-            [FromQuery] int? pageSize = null)
+            [FromQuery] int? pageSize = null,
+            [FromQuery] bool includeShared = false)
         {
             if (!authorId.HasValue && !bookIds.Any() && titleSlug.IsNullOrWhiteSpace())
             {
@@ -127,7 +133,10 @@ namespace Bibliophilarr.Api.V1.Books
                     books = books.Skip(skip).Take(effectivePageSize).ToList();
                 }
 
-                return MapToResource(books, false);
+                // The list tracks monitored editions only. Artwork can also be
+                // stored on a different edition belonging to the same work.
+                var artworkEditions = GetArtworkEditionsForBooksWithoutCovers(books);
+                return MapToResource(books, false, artworkEditions);
             }
 
             if (authorId.HasValue)
@@ -150,6 +159,12 @@ namespace Bibliophilarr.Api.V1.Books
                     {
                         book.Editions = new List<Edition>();
                     }
+                }
+
+                if (includeShared)
+                {
+                    // Credited works retain their owning Author, Editions, and monitoring policy.
+                    books = books.Concat(_bookService.GetSharedBooksByAuthorMetadataId(author.AuthorMetadataId)).ToList();
                 }
 
                 return MapToResource(books, false);
@@ -177,10 +192,20 @@ namespace Bibliophilarr.Api.V1.Books
             return MapToResource(_bookService.GetBooks(bookIds), false);
         }
 
+        private ILookup<int, Edition> GetArtworkEditionsForBooksWithoutCovers(List<Book> books)
+        {
+            return books.Where(book => !book.Editions.Value.GetBookImages().Any(image => image.CoverType == MediaCoverTypes.Cover) &&
+                    _coverMapper.HasBookCoverFolder(book.Id))
+                .Select(book => book.Id)
+                .Chunk(ArtworkEditionBatchSize)
+                .SelectMany(ids => _editionService.GetEditionsByBook(ids))
+                .ToLookup(edition => edition.BookId);
+        }
+
         [HttpGet("{id:int}/overview")]
         public object Overview(int id)
         {
-            var overview = _editionService.GetEditionsByBook(id).Single(x => x.Monitored).Overview;
+            var overview = _editionService.GetEditionsByBook(id).GetBookOverview();
             return new
             {
                 id,
@@ -189,11 +214,22 @@ namespace Bibliophilarr.Api.V1.Books
         }
 
         [RestPostById]
+        [ProducesResponseType(typeof(BookResource), (int)HttpStatusCode.Created)]
+        [ProducesResponseType(typeof(ErrorModel), (int)HttpStatusCode.Conflict)]
         public ActionResult<BookResource> AddBook([FromBody] BookResource bookResource)
         {
-            var book = _addBookService.AddBook(bookResource.ToModel());
-
-            return Created(book.Id);
+            try
+            {
+                var model = bookResource.ToModel();
+                var book = !bookResource.EditionsSpecified && !string.IsNullOrWhiteSpace(bookResource.ForeignEditionId)
+                    ? _addBookService.AddBookByExactEdition(model, bookResource.AuthorId)
+                    : _addBookService.AddBook(model);
+                return Created(book.Id);
+            }
+            catch (NzbDroneClientException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+            {
+                return Conflict(new ErrorModel { Message = ex.Message });
+            }
         }
 
         [RestPutById]
@@ -212,9 +248,9 @@ namespace Bibliophilarr.Api.V1.Books
         }
 
         [RestDeleteById]
-        public void DeleteBook(int id, bool deleteFiles = false, bool addImportListExclusion = false)
+        public void DeleteBook(int id, [FromServices] IRemoveBookFromLibrary bookRemoval, bool deleteFiles = false, bool addImportListExclusion = false)
         {
-            _bookService.DeleteBook(id, deleteFiles, addImportListExclusion);
+            bookRemoval.Remove(id, deleteFiles, addImportListExclusion);
         }
 
         [HttpPut("monitor")]

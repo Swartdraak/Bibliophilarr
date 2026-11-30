@@ -7,21 +7,503 @@ process.
 
 ## [Unreleased]
 
+## [2.0.0]
+
+Native builds target .NET 10 and apply new catalogue and profile migrations.
+Before upgrading from v1.1.0, stop the app and keep a matching backup. Restore
+that backup before starting the old version if you need to roll back.
+[Upgrade instructions](README.md#upgrade-an-existing-installation)
+
 ### Added
 
+- Recover a missing cover from a linked M4B, EPUB, or supported AZW3 on Linux
+  after a library scan confirms the match or when refreshing an individual book.
+- Search Add New by author, book, or series. Browse ordered Hardcover series
+  and choose a book to add. When Hardcover is unavailable, use verified saved
+  matches or preview members from Inventaire when it is enabled.
+
+- Give authors, works and series stable Bibliophilarr URLs. The catalogue
+  identity API exposes matched provider IDs. Existing author and book
+  bookmarks continue to resolve.
+
+- Show a notice on an author’s Books tab when no metadata refresh has been
+  recorded.
+- Link to the stable release manifest and checksums from Updates when both are
+  available for manual verification.
 - Filter Unmapped Files by path or media format and review matching and selected
   counts. A bulk action targets selected files in the current results.
+- See the last recorded import hold reason next to each unmapped file, such as
+  competing catalogue works, a preferred existing file, or a file of the same
+  size.
+- Show import execution failures separately from uncertain matches and
+  summarize unmapped reasons in scan progress.
+- Record available disc and track numbers and the assigned part in debug logs
+  when an audiobook import encounters an occupied part. The diagnostic uses
+  path fingerprints for the files involved.
+- Distinguish competing provider matches from conflicting stored identities in
+  import decisions. Debug logs record candidate format and trusted identifier
+  agreement for low-confidence new-author matches.
+- Show discovery, completed metadata checks and catalogue matching as
+  separate stages in library scan progress.
+- Open recent background tasks from the WebUI header and filter for tasks
+  that need attention. Screen readers can hear the attention notice with the
+  panel closed. The Auto theme updates when the system palette changes.
+- Show verified shared works in an author's bibliography while keeping each
+  work's catalogue owner, editions and format status.
+- Add missing works to an Open Library author's bibliography from a verified
+  Hardcover source with explicit author credits.
+- A book-search command can target a single monitored format that is still
+  missing. Scoped searches skip releases with conflicting format information.
+- Monitor ebooks and audiobooks independently in the series views. Search for
+  missing files of one format while preserving the work-wide monitoring controls.
 
 ### Fixed
+
+- Preserve an existing verified author when its provider returns no match. Hold
+  new provider-backed authors when the lookup returns no match.
+- Verify the end of a full Open Library bibliography page before treating its
+  reported count as complete.
+- Show cover and portrait images that become available after a detail view has
+  loaded its placeholder.
+- Keep filesystem and validation diagnostics on one line while preserving the
+  original errors returned to callers.
+- Keep download decision diagnostics on one line and leave release URLs out of
+  exception log data.
+- Load every verified Hardcover series member across provider pages. Report
+  an unavailable preview when a later page cannot be verified.
+- Open an exactly matched saved series from Add New during a series provider
+  outage. Label series result sources to distinguish same-title matches.
+- Retry missing Open Library artwork earlier for file-attached books, while
+  rotating through bibliography covers and author portraits.
+- Keep the author and its catalogue records when Delete Files cannot verify
+  the library folder. Show the error in the author deletion dialog.
+- Recover Open Library artwork through a verified Internet Archive redirect.
+  Both requests count against the existing retry limit.
+- Keep existing series memberships when a provider returns optional series
+  hints without confirming a complete membership list.
+- Hold a standalone audiobook when its embedded titles and filename identify a
+  numbered part that the proposed work and edition both omit. Show this reason
+  in Unmapped Files.
+- Show already cached artwork in the main Books view when the only stored cover
+  belongs to another edition of the same work.
+- Keep Inventaire work covers out of author portraits when the source supplies
+  no author image.
+- Honor Hardcover's recorded rate-limit deadline after restarting the same
+  Bibliophilarr profile while other metadata providers remain available.
+- Reuse a verified work's existing audiobook edition during a full library scan
+  when it ties with an untyped edition and the file has no conflicting link.
+- Use verified Inventaire work matches for either local format. Keep the
+  existing ebook link and store a separate audiobook edition when appropriate.
+- Show the exact stored work's synopsis in Add New when the provider result
+  omits it.
+- Fill a blank stored Hardcover series description from agreeing book metadata
+  when the separate membership request is incomplete.
+- Give Add New author and book result controls accessible names so screen readers
+  can identify the title each control opens.
+- Retry saved, verified Open Library author portraits after the cover host
+  becomes available again, within the existing cover retry budget.
+- Fill a missing biography or portrait from a verified Open Library author
+  profile while Hardcover is rate limited. The full bibliography refresh
+  remains pending until its source is available.
+- Hold ambiguous M4B imports when the embedded track title and author-prefixed
+  filename agree but the album identifies a different work.
+- When a library scan generates a temporary opposite-format default for a new
+  author, use the compatible root and quality profile once that root is added.
+  Existing format settings and file links stay in place.
+- Give the Add Root Folder and individual root folder edit buttons accessible names.
+- Make the Theme setting announce its label and keep keyboard focus while
+  selecting or dismissing its options.
+- Remove temporary upload and extraction files after each backup restore attempt.
+- Explain how to select a local book and edition in Manual Import when book
+  metadata lookup is unconfigured.
+- Return HTTP 400 with selection instructions when a Book Files request omits
+  all selectors.
+- Retry Open Library artwork on the normal scan cycle after a temporary
+  transport timeout.
+- Include authors with no recorded metadata refresh in the scheduled author refresh.
+- Preserve stored author format paths when editing profile settings. Changing a
+  format's root or quality profile alone no longer changes book monitoring.
+- Keep the selected ebook or audiobook root in Edit Author while root folders
+  load or when the saved root is missing.
+- Preserve existing audiobook artwork when Update Covers is unchecked in
+  Retag. This skips stripping existing audiobook tags before writing the new
+  metadata. Existing API clients can opt into this behavior with
+  `updateAudioCovers: false`. Embed Metadata applies to Calibre files.
+
+- Give each cover link in Books Posters and Overview an accessible name,
+  including when artwork is available or a legacy title is blank.
+
+- Report catalogue checks, import rules, and saving scan results as separate
+  stages. Count releases after their matching work has finished.
+- Clear hidden Bookshelf selections when a filter removes the selected authors.
+- Preserve existing book monitoring when Bookshelf is set to No Change for existing books.
+- Show kept ebooks and audiobooks in Unmapped Files after deleting their book or author.
+- Remove tracked files when explicitly deleting their book and report failures
+  before removing the book from the catalogue.
+- Keep the order set by dragging Delay Profiles and apply the new priority
+  to matching releases immediately.
+- Remove an author's format profiles when deleting that author.
+- Open System Events details from the keyboard and return focus after closing.
+- Open Interactive Search format scores and rejection reasons with the
+  keyboard or a touch tap.
+- Recognize editions labeled Audio as audiobooks when matching library files.
+- Follow verified Open Library ISBN redirects and continue the work ID backfill
+  when an ISBN lookup returns no match.
+- Honor the historical server bind-address environment variable while keeping
+  the canonical setting and saved defaults in precedence order.
+- Save a new book, its catalogue identity and its editions together. If an
+  edition already belongs to another book, keep the existing data and import
+  exclusions.
+- Keep the first book, verified new author and format profiles in one save so
+  an edition conflict leaves the catalogue unchanged.
+- Add a verified exact provider edition through the Add Book API when the
+  request omits the edition list. For a verified new author, save the author,
+  format profiles, work, and edition together. Reuse an existing author when
+  the selected source is a verified alternate for that author.
+- Cache a verified alternate Hardcover edition cover when the primary cover
+  is missing.
+- Preserve stored bibliographies when Hardcover's exact author lookup or Open
+  Library's works feed cannot verify the books shown in search.
+- When Open Library returns an incomplete bibliography, use stored Hardcover
+  works to suggest ISBNs if a connection failure interrupts the existing
+  author's live bibliography. Reuse that author only after both providers
+  verify two works.
+- Preserve stored titles and their matching keys when a verified refresh omits
+  the work or edition title. Avoid unnecessary file retagging for that omission.
+- Skip untitled Hardcover search results and defer importing a new author
+  when the provider returns an identified bibliography work without a title.
+- Verify a linked ebook's exact Open Library ISBN and author credit when
+  reviewing a split-format catalogue merge.
+- Include exact-name Open Library matches in Add New author search when the
+  configured search has already returned results and Open Library is eligible.
+  Keep distinct authors with the same name and group verified provider aliases.
+- Keep the synopsis and cover from a verified Open Library work when its
+  selected editions omit them.
+- Report saved unmapped-file reasons in the scan summary when a retry retains
+  an earlier hold.
+- Hold an automatic library match when a corroborated title ends in an
+  explicit book or volume number and the proposed work drops that number
+  without a matching edition identifier. Explain the numbered-volume conflict
+  if no exact match is found.
+- Resolve Open Library title results to a verified ebook or audiobook edition
+  when adding them to the library.
+- Allow equal-size ebooks and audiobooks of the same work to be tracked
+  independently when both file formats are recognized.
+- Use the current author and artwork when processing a delayed author refresh.
+  Keep current portraits and skip refresh events for removed authors.
+- Add a selected book to an existing author without resubmitting the author's
+  root and monitoring settings.
+- Recognize verified alternate provider IDs for existing authors in Add New.
+- Keep provider-specific lookups with the provider that owns the ID.
+- Retry missing Open Library artwork for unambiguous stored book editions in
+  bounded batches, without refreshing book metadata or replacing existing art.
+  Recover covers for verified Open Library works with generated audiobook
+  editions while retaining their existing edition and file links.
+- Request a missing response for unavailable Open Library book covers so
+  blank placeholder images are not saved as artwork.
+- Report Hardcover's shared request cooldown in provider health and distinguish
+  requests held locally from upstream rate limits.
+- Honor longer Open Library artwork cooldowns specified by Retry-After on rate
+  limits and temporary outages.
+- Retain the recorded low-confidence or incomplete-bibliography reason when a
+  matched-only scan finds no work for the same unchanged file.
+- Recover up to six missing Open Library bibliography works when exact search
+  agrees with the available list and every direct record verifies author credit.
+- Report an incomplete Google Books bibliography with the local author ID,
+  provider, page offset, and verified response counts in System Events.
+- Report the failing provider and page counts when a library import is held
+  because a provider's author bibliography ended early.
+- Hold files for a new author when an unattended scan confirms that the
+  authoritative bibliography is incomplete. Keep verified existing authors
+  available for import and retry held files after a complete lookup.
+- Avoid repeated lookups for the same incomplete author bibliography within a
+  library scan. A later scan can retry, and logs report where Open Library
+  pagination stopped.
+- Import the verified Hardcover audiobook edition and its available synopsis
+  and cover when a trusted ASIN, title and credited author agree.
+- Keep Hardcover series descriptions from verified book metadata when the
+  complete series membership response has no description for the same series.
+- Add a selected audiobook to an existing work while retaining its ebook
+  edition, monitoring, and files. Reject editions owned by another work.
+- Keep works with conflicting stored Open Library IDs separate during
+  reconciliation, even when their editions share an ISBN.
+- Look up verified Hardcover work aliases on PostgreSQL during reconciliation.
+- Show one search result for each verified author, book, or series. Keep distinct
+  authors who share a name, and open the existing catalogue page for verified
+  provider aliases.
+- Use available verified artwork on author and book search results, including
+  on small screens. Series results can show a cover from a verified catalogue
+  member.
+- Use persisted verified Hardcover remaps when reconciling a single legacy
+  work into its confirmed owner. Hold ambiguous legacy owners for review.
+- Use available cached member covers for series artwork before trying remote
+  cover references.
+- Cache one verified alternate cover or portrait after a definitive missing
+  primary image. Preserve cached images when a refresh returns no references.
+- Report a media file read failure as an import hold and continue scanning
+  the other files.
+- Preserve occupied audiobook parts through automatic retries. Link a held file
+  only when its original tag confirms the part and the selected edition has a free slot.
+- Preserve edition monitoring when a part retry uses a linked audiobook for comparison.
+- Skip Google Books free-text lookups for Amazon ASINs during automatic library
+  identification. Continue using configured providers and structured title searches.
+- Retry a trusted EPUB ISBN after an initial identity rejection when a verified
+  provider edition belongs to the same stored author and work. Keep competing
+  editions and unresolved author identities held for review.
+- Allow two equal-size ebook files to link to distinct verified ISBN editions
+  of the same work during a library scan.
+- Clarify built-in backup contents and external PostgreSQL recovery on the
+  Backups page, restore dialog, and in-app guides.
+- Align configuration, logging, dependency injection, and Windows service
+  packages with the supported .NET 10 runtime.
+- Update DryIoc and migrate host startup to the supported service-provider
+  adapter. Keep the package's compile-time examples out of the build.
+- Keep each live task active once while startup restores queued tasks and marks
+  interrupted tasks from the previous process.
+- Enforce the explicit API key at the MVC action for affected versioned writes,
+  including queue, backup, and system operations.
+- Report queued manual imports as unsuccessful when they neither import a file
+  nor preserve an existing one. Summarize recognized format and file errors.
+- Explain when a Manual Import preview lacks a matching edition in the library
+  and keep that file available for manual selection.
+- Keep per-file rejection reasons visible when every Manual Import selection
+  is rejected. API clients can opt in to HTTP 422 for this preview.
+- Disable Manual Import while selected rows are being checked or have a rejected
+  path or edition. Show the reason so the user can correct or deselect the row.
+- Keep unavailable edition selections visible in Manual Import and ask the
+  user to select the edition again.
+- Hold an unresolved manual-import edition selection and continue importing
+  valid files in the same batch. When the edition is omitted, use a compatible
+  monitored edition of the selected work.
+- Reject a selected edition owned by a different work before changing edition
+  monitoring or importing the file.
+- Read AZW3 and MOBI tags without loading the ebook payload. Invalid record
+  ranges fall back to filename metadata.
+- Continue reading and matching audio files when the optional ffprobe utility
+  is unavailable.
+- Resolve once-encoded provider bookmarks to canonical author, book, and
+  series pages.
+- During library import, check a trusted ebook ISBN across providers for a
+  matching release before falling back to title and author search.
+- Report unverified ebook edition identifiers even when competing files have
+  the same size. Explain when another file already occupies the same edition
+  and part.
+- Keep Cutoff Unmet searches and monitoring scoped to the selected ebook or
+  audiobook format. Skip upgrades when that format already meets its cutoff.
+- Confirm an early empty Google Books bibliography page once. Keep the
+  saved catalogue when the verified bibliography remains incomplete.
+- Recheck provider cooldowns before dispatching fallback requests that waited
+  for the rate limiter.
+- Honor longer provider Retry-After values during fallback searches and report
+  the applied wait in provider health and logs.
+- Show Inventaire in metadata diagnostics with its fallback scope and enabled
+  state.
+- Show the current time remaining on provider cooldowns and clear expired holds
+  from provider health.
+- Keep a provider's fallback cooldown active when an earlier request finishes
+  successfully.
+- Honor Google Books fallback cooldowns before decoding provider responses.
+  Keep search queries, credentials and response bodies out of failure warnings.
+- Share the Google Books rate-limit deadline across search and volume requests.
+- Share the Google Books server-error hold across request paths after a
+  fallback search returns HTTP 5xx. Honor a longer Retry-After on a 503.
+  Record upstream server errors as failures and continue with available providers.
+- Include automatic import fallback searches in provider operation telemetry.
+- Confirm an unexpectedly empty Open Library bibliography page once before
+  treating the author's catalogue as incomplete.
+- Verify Open Library author bibliographies against distinct work IDs so
+  overlapping pages cannot hide missing works.
+- Make the Inventaire setting control its actual fallback searches during
+  automatic library import.
+- Resolve once-encoded legacy Hardcover series bookmarks to their stable
+  Bibliophilarr URLs.
+- Show whether an unmapped file is waiting for the author's bibliography or
+  needs manual confirmation of a same-name author.
+- Allow a single same-name author candidate to be corroborated by two
+  independently verified works if Open Library's bibliography ends early.
+- Return HTTP 503 and keep the Add Author dialog open with retry guidance
+  when the configured providers cannot verify the bibliography.
+- Recover author and book artwork when the cached file is empty or disappears
+  while the app checks it.
+- Keep verified same-work artwork and synopsis in Add New search results when
+  the preferred edition has incomplete metadata.
+- Reuse each provider's ISBN lookup across equivalent editions during one
+  book enrichment operation.
+- Keep a verified Hardcover bibliography when the separate series request
+  fails or is incomplete. Preserve existing series links until verification.
+- Cancel superseded Add New searches so cleared or shortened terms cannot
+  trigger extra provider queries or display stale results.
+- Preserve the Hardcover author, work, or edition that supplied an artwork
+  reference, including when an edition displays the work's cover.
+- Explain when a different ebook has an unverified ISBN for an occupied
+  edition and needs review before import.
+- Refresh a book's cached cover after saving its updated edition metadata.
+- Use a trusted embedded ASIN to select a unique same-work edition for an
+  unmapped EPUB when an eligible local edition is available.
+- Keep task notification links clickable when resizing from desktop to
+  mobile by starting with the navigation drawer closed.
+- Close task notifications when keyboard focus moves out of the panel,
+  preserving normal tab order.
+- Add distinct works from a verified Open Library bibliography for Hardcover
+  authors. Keep existing work ownership and hold conflicting works and editions.
+- Fill missing author biographies and portraits from a verified Open Library
+  author profile without changing the primary identity or bibliography.
+- Fill missing biographies and portraits for Open Library authors from a
+  verified Hardcover profile while keeping the primary identity and bibliography.
+- Library scans try the next enabled provider when an author-and-title search
+  returns only incompatible formats or conflicts with the file's title, series
+  volume, or author.
+- Explain in Unmapped Files when provider results conflict with the book's
+  identity or identify multiple works for the same file. A later valid match
+  clears the reason.
+- Wanted searches with an ebook or audiobook filter target only that format.
+  A queued copy of the other format no longer blocks a wanted release when
+  independent format tracking is enabled.
+- Batch author canonicalization previews duplicate candidates. Apply a
+  confirmed merge through the reviewed reconciliation command.
+- Distinguish failed Open Library text and ISBN lookups from successful searches
+  with no matches in provider telemetry.
+- Clarify the label for Bibliophilarr's connector in Prowlarr and simplify the
+  dual-format monitoring answer in the in-app help.
+- Update the in-app introduction to describe Bibliophilarr's library workflow.
+- Name the Calendar's period controls and compact view menu for assistive
+  technology.
+- Label the Calendar feed filters, URL, copy button, and subscription link.
+- Name the shared first, previous, next, and last page controls for assistive
+  technology.
+- Give the Add Indexer template buttons accessible names.
+- Name the remote path mapping edit action and the file browser button.
+- Give the standard book and author folder naming example buttons distinct
+  accessible names.
+- Name the edit action on each saved download client.
+- Use the linked download client count for the singular or plural label on
+  each tag card.
+- Name the Delay and Release Profile add and edit controls.
+- Give the Custom Format add-condition control and condition choices
+  accessible names.
+- Use the visible settings labels and row names for keyboard and screen-reader
+  navigation in the Author and Book bulk editors.
+- Reject missing profile IDs before saving a new author through Add Book.
+- Return a validation error for a null or unavailable edition in Add Book
+  before saving the book or author.
+- Label the backup upload field and show restore errors in the dialog. Choosing
+  another file clears the previous error.
+- Coordinate overlapping author refreshes so they share the stored series and
+  keep its book links.
+- Preserve completed task results in command history after restart.
+- Rename an import list exclusion while retaining its existing ID. The Add and
+  Edit controls and form fields have accessible names.
+- Name the event details button in Activity History for screen readers.
+- Calendar subscription links authenticate with their API key and open in
+  calendar clients without a Bibliophilarr browser session.
+- Calendar subscriptions apply author tags from generated links and retain
+  support for existing `tagList` filters.
+- Calendar subscriptions display one release event per book when several
+  editions are monitored or none is selected.
+- Enter activates the focused confirmation button once. Confirm closes the
+  dialog and Cancel dismisses it without submitting the action.
+- Confirm before clearing all Blocklist entries and disable the action when the
+  list is empty or unavailable.
+
+- Terminal first-account setup now requires a request token and its cookie
+  before submitting credentials. Browser first-account setup continues through
+  the setup form.
+
+- Continue scanning accessible folders when another root is unavailable.
+  Preserve existing file records for unreadable folders and report the scan
+  as unsuccessful when a folder is skipped or an import execution fails.
+- Keep tracked file records when a nested library folder or its parent cannot
+  be read.
+- Show the full Hardcover retry window in provider health. Keep existing
+  author metadata and series when Hardcover limits the bibliography refresh.
+- Reject a different numbered volume of the same series when either the
+  audiobook's reliable tags or the candidate title explicitly names its volume.
+
+- Reconcile reviewed duplicate works without changing edition or file IDs.
+  Preserve both formats, their monitoring settings, series membership and
+  links to the retired work.
+- Read explicitly tagged Audible identifiers from audiobooks. A successful
+  import retry can attach an existing unmapped library file to its edition
+  while preserving the file record. Scan logs record why evaluated files remain
+  unmapped.
+- Use validated ISBNs embedded in AZW3 and MOBI ebooks when identifying a
+  work and edition during import.
+- Use an ebook or audiobook edition for a confirmed work when a provider only
+  supplies a print or unclassified edition. An approved full rescan can
+  repair an old link to an unclassified edition on the same work without
+  replacing the file record or touching the file. The rescan no longer
+  treats the tracked file as its own duplicate.
+- Recognize matching book and volume suffixes when both work records share the
+  same author, series and primary position. Keep works with other subtitles
+  separate.
+- Fetch edition publisher and publication dates from Hardcover. A unique
+  ISBN match can fill missing edition details, and verified Open Library
+  author records can supply missing biographies and portraits.
+- Keep the requested ISBN when Open Library confirms it on an edition with
+  multiple identifiers. Follow its verified edition redirect once, and ignore
+  ambiguous fallback work matches.
+- An explicit `isbn:` search returns verified editions for that ISBN, using
+  the configured provider order.
+- Require corroboration before matching authors across providers or adding
+  Open Library work and author links. Keep two people with the same name
+  distinct.
+- During a background scan, require a unique matching title and author for a
+  fallback work. Use edition identity and file format to select an edition
+  within that work. A scan that disables new authors requires a verified
+  local author or work. Try another enabled provider when no result qualifies,
+  and hold genuinely ambiguous matches for review.
+- On the initial library scan and automatic retries, skip a candidate when
+  reliable file evidence contradicts its title or identifies a different volume.
+- Distinguish numbered works from guidebooks, excerpts, and omnibus editions.
+  When a filename and reliable embedded title name different volumes of the
+  same series, hold the file for review. Treat equivalent dash spacing in an
+  explicit omnibus book range as the same range.
+- Prefer the matching ebook file format when verified editions of the same
+  work share the file's trusted ISBN. Keep equally supported editions
+  available for manual selection.
+- Reuse an author across Hardcover and Open Library after both sources verify
+  two distinct works. Hold ambiguous Google Books name matches during
+  unattended imports, and allow reviewed reconciliation of existing authors
+  with compatible library paths and format settings.
+- Honor Hardcover's retry window across search, lookup, and author bibliography
+  requests within the same app session.
+- Keep a novel's file away from a companion guide when its embedded title
+  identifies the original work. Explicit edition selections still apply.
+- Save the unaffected works in an author's bibliography when one incoming
+  work or source identity is already owned by another catalogue record.
+  Hold the conflicting work for review and preserve the existing owner.
+- Reuse verified author metadata already returned by a work lookup. A partial
+  or unavailable provider response leaves stored metadata intact and lets the
+  rest of a bulk book refresh continue.
+- Acquire SQLite catalogue write locks before reading identity state so
+  simultaneous library scans and refreshes can commit safely.
+- Keep rejected media in Unmapped Files with the recorded reason. Live updates
+  only show linked files in their book and author Files tabs.
+- Keep the low-confidence reason when an initial scan cannot reliably select a
+  new author and the fallback finds no verified match.
 
 - A fresh installation opens first-account setup in the browser when opened
   directly on localhost. Create an account and sign in without a terminal command.
 
 - Book and author lookups respect the enabled metadata providers and their
   configured order. They return an empty list when no provider returns a match.
+- Reuse saved book covers and author portraits in Add New when an exact
+  provider identity matches the library and the search result has no artwork.
+- Explain import holds caused by a guide, a different series volume, or a
+  mismatch with the embedded title and filename in the library import log.
+- Summarize bulk author refresh outcomes, including unavailable providers and
+  incomplete bibliographies, in the task message and logs.
 - Google Books author refresh keeps existing catalogue entries when overlapping
   pages or a shrinking result count leave the bibliography incomplete.
+  System Events reports the page offset, received count and reported total
+  after a confirmed early end.
 - Name, URL, credentials, and tags in connection forms have associated labels.
+- Size autocomplete menus to the available space on the side where they open.
+- Label the quality profile name and release restriction fields. Release
+  profile edit buttons identify their restrictions and indexer when available.
+- Name the Add controls for indexers, download clients, and remote path
+  mappings for assistive technology. Keep Newznab category selection usable
+  with the keyboard and explain which host a remote path mapping uses.
 - Connection and health help links open the maintained WebUI guides.
 - A malformed book or edition no longer interrupts the rest of a library
   import batch. Rejected files report why preparation failed, and inconsistent
@@ -32,10 +514,31 @@ process.
   refresh requests as unsuccessful while continuing the rest of the batch.
 - Honor the historical server port environment variable. The canonical
   `BIBLIOPHILARR__SERVER__PORT` takes precedence when both are present.
+- Preserve port and bind address values stored inside a `Server` element in
+  `config.xml`. Existing flat values and environment overrides retain precedence.
+- Update FluentMigrator to 8.0.1 for SQLite and PostgreSQL while preserving the
+  existing migration history and PostgreSQL dialect.
 - Hardcover now reads every page of an author's bibliography before applying
   the refresh, including later pages when the provider returns fewer rows than
-  requested. Distinct provider work IDs retain separate catalogue records.
+  requested. Distinct works retain separate catalogue records.
   Complete Bibliography is available as an unfiltered metadata profile.
+- Reconcile corroborated provider work aliases within an author's catalogue and
+  preserve separate ebook and audiobook editions under the same work. Ambiguous
+  import matches stay available for review.
+- Preserve linked edition formats and independent monitoring selections when
+  refreshing metadata.
+- Read correctly labeled ASINs from EPUB metadata and avoid using folder names
+  as ebook identifiers during import.
+- Use verified alternate sources for missing edition details and author
+  portraits. Display an available cover from the same work, and show a
+  representative member cover alongside a series when available.
+- Display the canonical work title and show a synopsis from another edition
+  when the preferred edition has none. Try distinct same-work artwork if the
+  preferred cover fails.
+- Try the next verified Open Library portrait or cover when the first image
+  is missing. Series artwork can fall back to another member's cover.
+- Keep verified alternate source identifiers and series descriptions when
+  the primary provider returns an incomplete refresh.
 - Open Library and Google Books read all available author pages and preserve
   the current catalogue when a later provider page fails.
 - Hardcover tracks representative ebook and audiobook editions where available.
@@ -89,6 +592,7 @@ process.
   smoke covers explicit versions and both supported archive layouts.
 - Manual Import enables its actions as a folder path is entered and lets keyboard
   users leave the path field when no completion is available (#448).
+- Keep the Wanted Missing toolbar actions visible on narrow screens (#562).
 - **Build-stage preflight performed read-only-tree filesystem side effects** (Issue #428): the governed Linux acceptance-program build-stage preflight template `linux-program/build/preflight_build.sh` executed `python3 -m py_compile` on `check_build.py` (writes `build/__pycache__/...` via the bytecode-cache machinery — `PYTHONDONTWRITEBYTECODE` only gates import-time caching, not an explicit `py_compile` invocation) and `python3 -m json.tool plan_build.json > /dev/null` (a latent second write), so preflight deterministically aborted with `OSError: [Errno 30] Read-only file system` on the read-only-by-design program tree (`linux-acceptance-program.json`: "Source libraries stay read-only") before any build could start. Both checks are now in-memory: `compile(src, 'check_build.py', 'exec')` (prints `CHECK_BUILD-PARSE-OK`) and `json.loads` structural validation (prints `PLAN_TEMPLATE-PARSE-OK`) — no `py_compile`, no `json.tool` redirection, no `__pycache__`/temp-file side effect; a genuinely malformed or missing template still fails preflight (exit 1) with no weakened assertion. This change commits the reusable Linux acceptance program (`linux-acceptance-program.json` + `linux-program/`, previously workspace-side only) into the repository so the repaired template and its regression coverage are durable, and adds the read-only preflight regression test `linux-program/tests/check_preflight_readonly.sh` (read-only positive control, write-pattern scan, and malformed/missing-template negative controls; run: `bash linux-program/tests/check_preflight_readonly.sh`). No product code, no behavior change, no waiver of any acceptance criterion.
 - **Manual copy import with `replaceExistingFiles=false` replaced the original book file record** (Issue #426): re-importing a file that already backed the same book+part as a manual copy import with the "do not replace existing files" setting still recycled the original `BookFile` record — the import pipeline never consulted the flag on the incoming-file path (its only remaining uses were the dead `RemoveExistingTrackFiles` call and event emission), so the "already imported" guard (keyed on book id + part within a single import call) did not short-circuit the duplicate and `UpgradeMediaFileService.UpgradeBookFile` unconditionally deleted the prior record and inserted a new one: same bytes, new record identity. `ImportApprovedBooks.Import` now short-circuits the duplicate when `replaceExistingFiles=false` and a DB record already backs the incoming path for the same book+part (and edition): the original record and file are preserved, no upgrade/copy is issued, and the result reports the skip with the preserved record id. Explicit `replaceExistingFiles=true` keeps the existing replacement/upgrade path unchanged. Pinned by `ImportApprovedBooksDuplicateCopyFixture` (3 tests: duplicate copy import with `replaceExistingFiles=false` preserves the original record — no upgrade issued, no record deleted, no new record added, result reported as Skipped with the preserved id [RED at base: result was Imported and the upgrade was issued]; duplicate import with `replaceExistingFiles=true` still upgrades and imports; non-duplicate import with `replaceExistingFiles=false` still imports — regression guard for the normal path).
 - **Login "Incorrect Username or Password" banner never appears on a rejected-credential redirect** (Issue #284): the login page is a static asset (`frontend/src/login.html`, served verbatim by `LoginHtmlMapper` for `GET /login`). Its single inline `<script>` set the footer year with backslash-escaped quotes (`yearSpan.textContent = \"2017-\" + ...`), which is an invalid JavaScript token — the script threw `SyntaxError: Invalid or unexpected token` and never reached the block that unhides `#login-failed` when the page loads with `?loginFailed=true`. The rejected-credential redirect (302 -> `/login?loginFailed=true`) was already correct, but the banner stayed hidden because the revealing script aborted. The year line now uses plain quotes so the inline script parses and unhides the banner on the rejected-credential redirect (and still sets the footer year). Pinned by `frontend/src/Issue284/loginBannerReveal.test.js` (5 tests: no backslash-escaped quote in the shipped source; every inline script parses; the footer year is set and `#copy` unhidden; `#login-failed` unhidden on `?loginFailed=true` and stays hidden on a plain `/login`; RED 5/5 at base, GREEN 5/5 post-fix).
@@ -101,6 +605,15 @@ process.
 - **Unauthenticated v1 API under `AuthenticationMethod=None`** (Issue #287): when no API key is configured (`AuthenticationMethod=None`), an HTTP request to the v1 API with an empty or absent `X-Api-Key` was served with 200 OK instead of 401/403. The `NoAuthenticationHandler` now returns `AuthenticateResult.NoResult()` for missing/empty credentials so the fallback `AuthorizationPolicyBuilder("API").RequireAuthenticatedUser()` policy correctly rejects unauthenticated requests. The fix only affects the `None` (dev-only) configuration state; the normal `Basic`/`Forms`/`External` auth flows are unchanged. Pinned by `NoAuthenticationHandlerIssue287Fixture` (3 regression tests).
 
 ### Changed
+
+- Run deterministic book identification tests in the standard suite and
+  remove the manual-only legacy music fixtures.
+- Update the WebUI SVG icons to Font Awesome 7 and keep intrinsic widths
+  for normal icons. Controls can still request a fixed width.
+
+- Automatic application updates are opt-in on every platform. Windows now
+  follows the same default. Explicit settings and environment overrides
+  continue to apply.
 
 - Updated the WebUI navigation, author search, and library views with clearer page titles, responsive layouts, and improved keyboard focus.
 - **Windows/macOS application-execution CI coverage** (Issue #270): added `.github/workflows/app-smoke-execution.yml`, closing the CI gap where `cross-build-portability.yml` only proved build + portable unit tests on the three hosts and **no** workflow booted the built application on `windows-latest` or `macos-latest`. On each of those two hosted runners the new workflow: (1) publishes the portable Bibliophilarr console app for the host RID (`win-x64` / `osx-arm64`|`osx-x64`), (2) starts it against a disposable data directory, (3) polls the authoritative startup signal `GET /ping` (must return `200 {"status":"OK"}` — a listening port alone is not sufficient), (4) runs one bounded primary workflow — a config round-trip `GET /api/v1/config/metadataprovider` → mutate `metadataProviderTimeoutSeconds` (valid range 0–120) → `PUT` (expect `202`) → re-GET and assert the mutated value — and (5) performs one recovery check: stop the stage-owned app (graceful, then hard kill), restart it, and GET-after-restart to prove the config mutation persisted (read back through the API from actual persisted state, not assumed filenames). Each OS job emits a pass/fail receipt distinguishing "app started + workflow + recovery passed" from "build-only". The job is hermetic (the primary workflow is a local config round-trip against the app's own persisted store, so it needs no external metadata provider and burns no third-party API quota). No tracked product code, `baseline.json`, `publication.json`, or root `quality.json` was modified. Windows/macOS `application_startup`, `primary_workflow`, and `persistence` are now backed by native hosted-runner execution evidence instead of remaining `native-build-only`.
@@ -118,6 +631,38 @@ process.
 
 ### Security
 
+- Normalize book title and quality text in parser diagnostics.
+- Restrict URL base redirects to local paths while preserving the request
+  method and query.
+- Normalize request method and client information before writing HTTP logs.
+
+- Accept only absolute HTTP and HTTPS artwork URLs in the cover proxy.
+- Require an API credential for versioned API writes and protect Forms
+  sign-in and sign-out with browser verification tokens.
+- Keep library file discovery paths on one line and omit Calibre connection
+  settings and library lookup terms from scan logs.
+- Log operation and status for Hardcover book and series searches and Open
+  Library ISBN lookups without recording raw queries or provider errors.
+- Sanitize book identifiers and titles in Add Book and import-list logs.
+- Normalize Open Library search text in debug logs while preserving the query
+  sent to the provider.
+- Use normalized titles, status and client information in torrent and Usenet
+  download-client messages. Omit raw download URLs from those messages and from
+  their HTTP transport and manual Grab failure logs.
+- Report HTTP streamed file downloads using status, byte count and time without
+  logging the source URL or destination path.
+- Update the locked frontend toolchain copies of cross-spawn, Ajv and YAML
+  to their patched versions.
+- Patch glob and minimatch in frontend tooling. Restore the authentic
+  js-tokens archive and verify package identity before CI installs.
+- Database migration startup logs identify the database type and role without
+  exposing connection details.
+- New and changed account passwords use salted PBKDF2. Existing accounts
+  upgrade when they next sign in successfully with a password. Rollback to an
+  earlier version requires its matching app-data backup after a password upgrade.
+- API keys supplied in the Authorization header must use the Bearer scheme.
+  The X-Api-Key header and existing API key query parameter are still accepted.
+
 - Update the frontend dependency graph to patched qs, PostCSS and picomatch versions. Keep each selector-parser consumer on a compatible release.
 
 - **Direct frontend dependency bumps** (Issue #237): `lodash` `4.17.23 -> 4.18.1` closes GHSA-r5fr-rjxr-66jc (code injection via `_.template` imports, high) and GHSA-f23m-r3pf-42rh (prototype pollution via array path bypass in `_.unset`/`_.omit`, moderate). Direct and transitive `qs` now resolve to `6.17.1`, which closes GHSA-q8mj-m7cp-5q26 (remotely triggerable `qs.stringify` DoS, moderate), GHSA-x5fp-wj9c-mxmx (array-limit bypass via bracket-key comma parsing, moderate) and GHSA-4mjr-xmp4-gh2g (DoS via attacker-controlled `isBuffer`, moderate). The lockfile no longer contains the affected older versions.
@@ -126,6 +671,9 @@ process.
 - Honor Basic authentication on the WebUI when authentication is required and return HTTP 401 for anonymous API calls.
 
 ### Operations
+
+- Fail build smoke checks when a settings update is rejected or a telemetry
+  response has the wrong shape. Fail branding audits when the search fails.
 
 - Release workflows verify the SemVer tag and promotion branch before
   publishing a GitHub release, npm package, or container image.

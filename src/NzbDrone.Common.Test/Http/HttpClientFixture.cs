@@ -12,6 +12,8 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using NLog;
+using NLog.Config;
+using NLog.Targets;
 using NUnit.Framework;
 using NzbDrone.Common.Cache;
 using NzbDrone.Common.EnvironmentInfo;
@@ -491,6 +493,84 @@ namespace NzbDrone.Common.Test.Http
             ExceptionVerification.ExpectedWarns(1);
         }
 
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task should_scope_download_diagnostics_without_changing_http_behavior(bool omitSensitiveDiagnostics, bool followRedirect)
+        {
+            const string initialUrl = "https://transport.example.invalid/source?format=epub";
+            const string destination = "https://transport.example.invalid/catalogue?id=42";
+            const string responseText = "Fixture response note";
+            const string accept = "application/json";
+            var request = new HttpRequest(initialUrl)
+            {
+                AllowAutoRedirect = followRedirect,
+                LogResponseContent = true,
+                OmitSensitiveDiagnostics = omitSensitiveDiagnostics
+            };
+            request.Headers.Accept = accept;
+            var sent = new List<(string Url, HttpMethod Method, string Accept)>();
+            HttpResponse terminalResponse = null;
+            var dispatcher = new Mock<IHttpDispatcher>(MockBehavior.Strict);
+            dispatcher.Setup(transport => transport.GetResponseAsync(It.IsAny<HttpRequest>(), It.IsAny<CookieContainer>()))
+                .ReturnsAsync((HttpRequest outbound, CookieContainer cookies) =>
+                {
+                    outbound.Should().BeSameAs(request);
+                    sent.Add((outbound.Url.FullUri, outbound.Method, outbound.Headers.Accept));
+                    if (outbound.Url.FullUri == initialUrl)
+                    {
+                        return new HttpResponse(outbound, new HttpHeader { ["Location"] = destination }, string.Empty, HttpStatusCode.Found);
+                    }
+
+                    terminalResponse = new HttpResponse(outbound, new HttpHeader { ContentType = "text/plain" }, responseText, HttpStatusCode.NotFound);
+                    return terminalResponse;
+                });
+
+            var messages = new MemoryTarget { Layout = "${message}|${exception:format=ToString}" };
+            var logging = new LoggingConfiguration();
+            logging.AddRule(omitSensitiveDiagnostics ? LogLevel.Trace : LogLevel.Debug, LogLevel.Fatal, messages);
+            using var logFactory = new LogFactory { Configuration = logging };
+            var client = new HttpClient(
+                Array.Empty<IHttpRequestInterceptor>(),
+                new CacheManager(),
+                Mock.Of<IRateLimitService>(),
+                dispatcher.Object,
+                logFactory.GetLogger(nameof(HttpClient)));
+
+            if (followRedirect)
+            {
+                var failure = Assert.ThrowsAsync<HttpException>(() => client.ExecuteAsync(request));
+                failure.Request.Should().BeSameAs(request);
+                failure.Response.Should().BeSameAs(terminalResponse);
+                failure.Response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+                failure.Response.Content.Should().Be(responseText);
+                sent.Should().Equal((initialUrl, HttpMethod.Get, accept), (destination, HttpMethod.Get, accept));
+            }
+            else
+            {
+                var redirect = await client.ExecuteAsync(request);
+                redirect.StatusCode.Should().Be(HttpStatusCode.Found);
+                redirect.Headers["Location"].Should().Be(destination);
+                sent.Should().Equal((initialUrl, HttpMethod.Get, accept));
+            }
+
+            if (omitSensitiveDiagnostics)
+            {
+                messages.Logs.Should().Contain(entry => entry.StartsWith("Sending HTTP GET request.", StringComparison.Ordinal));
+                messages.Logs.Should().NotContain(entry => entry.Contains(initialUrl) || entry.Contains(destination) || entry.Contains(responseText));
+                messages.Logs.Should().Contain(entry => entry.Contains("302"));
+                if (followRedirect)
+                {
+                    messages.Logs.Should().ContainSingle(entry => entry.StartsWith("HTTP request failed (HTTP 404).", StringComparison.Ordinal));
+                }
+            }
+            else
+            {
+                messages.Logs.Should().ContainSingle(entry => entry.StartsWith("HTTP Error - ", StringComparison.Ordinal) &&
+                    entry.Contains(destination) && entry.Contains(responseText));
+            }
+        }
+
         [Test]
         public void should_not_log_unsuccessful_status_codes()
         {
@@ -695,6 +775,63 @@ namespace NzbDrone.Common.Test.Http
             ExceptionVerification.ExpectedWarns(1);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task should_log_streamed_download_outcome_without_the_source_or_destination(bool unavailable)
+        {
+            const string source = "https://www.example.test/ordinary-file";
+            var file = GetTempFilePath();
+            var original = new byte[] { 12, 34 };
+            var received = new byte[] { 20, 40, 60 };
+            await File.WriteAllBytesAsync(file, original);
+            var dispatcher = new Mock<IHttpDispatcher>(MockBehavior.Strict);
+            dispatcher.Setup(transport => transport.GetResponseAsync(It.IsAny<HttpRequest>(), It.IsAny<CookieContainer>()))
+                .ReturnsAsync((HttpRequest outbound, CookieContainer cookies) =>
+                {
+                    outbound.Url.FullUri.Should().Be(source);
+                    outbound.Method.Should().Be(HttpMethod.Get);
+                    outbound.AllowAutoRedirect.Should().BeTrue();
+                    if (!unavailable)
+                    {
+                        outbound.ResponseStream.Write(received);
+                    }
+
+                    return new HttpResponse(
+                        outbound,
+                        new HttpHeader { ContentType = "application/octet-stream" },
+                        string.Empty,
+                        unavailable ? HttpStatusCode.NotFound : HttpStatusCode.OK);
+                });
+            var messages = new MemoryTarget { Layout = "${message}|${exception:format=ToString}" };
+            var logging = new LoggingConfiguration();
+            logging.AddRule(LogLevel.Trace, LogLevel.Fatal, messages);
+            using var logFactory = new LogFactory { Configuration = logging };
+            var client = new HttpClient(
+                Array.Empty<IHttpRequestInterceptor>(),
+                new CacheManager(),
+                Mock.Of<IRateLimitService>(),
+                dispatcher.Object,
+                logFactory.GetLogger(nameof(HttpClient)));
+
+            if (unavailable)
+            {
+                var failure = Assert.ThrowsAsync<HttpException>(() => client.DownloadFileAsync(source, file));
+                failure.Response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+                File.ReadAllBytes(file).Should().Equal(original);
+            }
+            else
+            {
+                await client.DownloadFileAsync(source, file);
+                File.ReadAllBytes(file).Should().Equal(received);
+            }
+
+            File.Exists(file + ".part").Should().BeFalse();
+            messages.Logs.Should().NotContain(entry => entry.Contains(source) || entry.Contains(file));
+            messages.Logs.Should().ContainSingle(entry => unavailable
+                ? entry.StartsWith("HTTP request failed (HTTP 404).", StringComparison.Ordinal)
+                : entry.StartsWith("Completed file download (HTTP 200, 3 bytes,", StringComparison.Ordinal));
+        }
+
         [Test]
         public async Task should_not_write_redirect_content_to_stream()
         {
@@ -780,6 +917,17 @@ namespace NzbDrone.Common.Test.Http
             var cookie = response.Resource.Headers["Cookie"].ToString();
 
             cookie.Should().Contain("my=cookie");
+        }
+
+        [Test]
+        public async Task should_skip_cached_origin_cookies_for_an_anonymous_request()
+        {
+            GivenOldCookie();
+            var request = new HttpRequest(HttpBinUrl2("/get")) { IgnoreStoredOriginCredentials = true };
+
+            var response = await Subject.GetAsync<HttpBinResource>(request);
+
+            response.Resource.Headers.Should().NotContainKey("Cookie");
         }
 
         [Test]
@@ -1248,6 +1396,22 @@ namespace NzbDrone.Common.Test.Http
             var response = Subject.Execute(request);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        [Test]
+        public void should_skip_cached_origin_challenge_credentials_for_an_anonymous_request()
+        {
+            var address = HttpBinUrl("/basic-auth/username/password");
+            var authenticated = new HttpRequest(address) { Credentials = new NetworkCredential("username", "password") };
+            Subject.Execute(authenticated).StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var anonymous = new HttpRequest(address)
+            {
+                IgnoreStoredOriginCredentials = true,
+                SuppressHttpError = true
+            };
+
+            Subject.Execute(anonymous).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         }
 
         [Test]

@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using NLog;
 using NzbDrone.Common.Cache;
+using NzbDrone.Common.EnvironmentInfo;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Http.Dispatchers;
 using NzbDrone.Common.TPL;
@@ -44,6 +45,8 @@ namespace NzbDrone.Common.Http
         private readonly Logger _logger;
         private readonly IRateLimitService _rateLimitService;
         private readonly ICached<CookieContainer> _cookieContainerCache;
+        private readonly HardcoverRateLimitGate _hardcoverRateLimitGate;
+        private readonly InventaireRateLimitGate _inventaireRateLimitGate;
         private readonly List<IHttpRequestInterceptor> _requestInterceptors;
         private readonly IHttpDispatcher _httpDispatcher;
 
@@ -51,7 +54,8 @@ namespace NzbDrone.Common.Http
             ICacheManager cacheManager,
             IRateLimitService rateLimitService,
             IHttpDispatcher httpDispatcher,
-            Logger logger)
+            Logger logger,
+            IAppFolderInfo appFolderInfo = null)
         {
             _requestInterceptors = requestInterceptors.ToList();
             _rateLimitService = rateLimitService;
@@ -62,11 +66,13 @@ namespace NzbDrone.Common.Http
             ServicePointManager.DefaultConnectionLimit = 12;
 #pragma warning restore SYSLIB0014
             _cookieContainerCache = cacheManager.GetCache<CookieContainer>(typeof(HttpClient));
+            _hardcoverRateLimitGate = HardcoverRateLimitGate.Get(cacheManager, appFolderInfo, _logger);
+            _inventaireRateLimitGate = InventaireRateLimitGate.Get(cacheManager);
         }
 
         public virtual async Task<HttpResponse> ExecuteAsync(HttpRequest request)
         {
-            var cookieContainer = InitializeRequestCookies(request);
+            var cookieContainer = request.IgnoreStoredOriginCredentials ? new CookieContainer() : InitializeRequestCookies(request);
 
             var response = await ExecuteRequestAsync(request, cookieContainer);
 
@@ -79,7 +85,14 @@ namespace NzbDrone.Common.Http
                     request.Url += new HttpUri(response.Headers.GetSingleValue("Location"));
                     autoRedirectChain.Add(request.Url.ToString());
 
-                    _logger.Trace("Redirected to {0}", request.Url);
+                    if (request.OmitSensitiveDiagnostics)
+                    {
+                        _logger.Trace("Following HTTP redirect ({0}).", (int)response.StatusCode);
+                    }
+                    else
+                    {
+                        _logger.Trace("Redirected to {0}", request.Url);
+                    }
 
                     if (autoRedirectChain.Count > MaxRedirects)
                     {
@@ -101,18 +114,44 @@ namespace NzbDrone.Common.Http
 
             if (response.HasHttpRedirect && !request.AllowAutoRedirect)
             {
-                _logger.Debug("Server requested a redirect to [{0}] with automatic redirects disabled for [{1}].", response.Headers["Location"], request.Url);
+                if (request.OmitSensitiveDiagnostics)
+                {
+                    _logger.Debug("HTTP redirect ({0}) received with automatic redirects disabled.", (int)response.StatusCode);
+                }
+                else
+                {
+                    _logger.Debug("Server requested a redirect to [{0}] with automatic redirects disabled for [{1}].", response.Headers["Location"], request.Url);
+                }
             }
 
             if (!request.SuppressHttpError && response.HasHttpError && (request.SuppressHttpErrorStatusCodes == null || !request.SuppressHttpErrorStatusCodes.Contains(response.StatusCode)))
             {
-                if (request.LogHttpError)
+                if (request.LogHttpError && !response.IsLocallySuppressed)
                 {
-                    _logger.Warn("HTTP Error - {0}", response);
+                    if (response.HardcoverCooldownUntilUtc is { } deadline)
+                    {
+                        _logger.Warn("Hardcover GraphQL returned HTTP 429. Requests held until {0:O}", deadline);
+                    }
+                    else
+                    {
+                        if (request.OmitSensitiveDiagnostics)
+                        {
+                            _logger.Warn("HTTP request failed (HTTP {0}).", (int)response.StatusCode);
+                        }
+                        else
+                        {
+                            _logger.Warn("HTTP Error - {0}", response);
+                        }
+                    }
                 }
 
                 if ((int)response.StatusCode == 429)
                 {
+                    if (response.HardcoverCooldownUntilUtc is { } hardcoverDeadline)
+                    {
+                        throw new TooManyRequestsException(request, response, hardcoverDeadline);
+                    }
+
                     throw new TooManyRequestsException(request, response);
                 }
                 else
@@ -146,31 +185,84 @@ namespace NzbDrone.Common.Http
                 request = interceptor.PreRequest(request);
             }
 
-            if (request.RateLimit != TimeSpan.Zero)
+            var hardcoverGate = HardcoverRateLimitGate.AppliesTo(request) ? _hardcoverRateLimitGate : null;
+            var inventaireGate = InventaireRateLimitGate.AppliesTo(request) ? _inventaireRateLimitGate : null;
+            var held = hardcoverGate?.GetHeldResponse(request) ?? inventaireGate?.GetHeldResponse(request);
+            if (held != null)
             {
-                await _rateLimitService.WaitAndPulseAsync(request.Url.Host, request.RateLimitKey, request.RateLimit);
+                return held;
             }
 
-            _logger.Trace(request);
-
-            var stopWatch = Stopwatch.StartNew();
-
-            var response = await _httpDispatcher.GetResponseAsync(request, cookieContainer);
-
-            HandleResponseCookies(response, cookieContainer);
-
-            stopWatch.Stop();
-
-            _logger.Trace("{0} ({1} ms)", response, stopWatch.ElapsedMilliseconds);
+            HttpResponse response;
+            if (inventaireGate != null)
+            {
+                var interval = request.RateLimit > TimeSpan.FromSeconds(1) ? request.RateLimit : TimeSpan.FromSeconds(1);
+                response = await inventaireGate.DispatchAsync(request,
+                    () => _rateLimitService.WaitAndPulseAsync(request.Url.Host, InventaireRateLimitGate.ProviderName, interval),
+                    () => DispatchRequestAsync(request, cookieContainer));
+            }
+            else
+            {
+                response = hardcoverGate == null
+                    ? await DispatchRateLimitedRequestAsync(request, cookieContainer)
+                    : await hardcoverGate.DispatchAsync(request, () => DispatchRateLimitedRequestAsync(request, cookieContainer));
+            }
 
             foreach (var interceptor in _requestInterceptors)
             {
                 response = interceptor.PostResponse(response);
             }
 
-            if (request.LogResponseContent && response.ResponseData != null)
+            if (request.LogResponseContent && !request.OmitSensitiveDiagnostics && !response.OmitContentFromDiagnostics && response.ResponseData != null)
             {
                 _logger.Trace("Response content ({0} bytes): {1}", response.ResponseData.Length, response.Content);
+            }
+
+            return response;
+        }
+
+        private async Task<HttpResponse> DispatchRateLimitedRequestAsync(HttpRequest request, CookieContainer cookieContainer)
+        {
+            if (request.RateLimit != TimeSpan.Zero)
+            {
+                await _rateLimitService.WaitAndPulseAsync(request.Url.Host, request.RateLimitKey, request.RateLimit);
+            }
+
+            return await DispatchRequestAsync(request, cookieContainer);
+        }
+
+        private async Task<HttpResponse> DispatchRequestAsync(HttpRequest request, CookieContainer cookieContainer)
+        {
+            if (request.OmitSensitiveDiagnostics)
+            {
+                _logger.Trace("Sending HTTP {0} request.", request.Method);
+            }
+            else
+            {
+                _logger.Trace(request);
+            }
+
+            var stopWatch = Stopwatch.StartNew();
+            var response = await _httpDispatcher.GetResponseAsync(request, cookieContainer);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests &&
+                (HardcoverRateLimitGate.AppliesTo(request) || InventaireRateLimitGate.AppliesTo(request)))
+            {
+                response.OmitContentFromDiagnostics = true;
+            }
+
+            if (!request.IgnoreStoredOriginCredentials)
+            {
+                HandleResponseCookies(response, cookieContainer);
+            }
+
+            stopWatch.Stop();
+            if (request.OmitSensitiveDiagnostics)
+            {
+                _logger.Trace("HTTP {0} ({1} bytes, {2} ms).", (int)response.StatusCode, response.ResponseData?.Length ?? 0, stopWatch.ElapsedMilliseconds);
+            }
+            else
+            {
+                _logger.Trace("{0} ({1} ms)", response, stopWatch.ElapsedMilliseconds);
             }
 
             return response;
@@ -235,7 +327,7 @@ namespace NzbDrone.Common.Http
                 return;
             }
 
-            AddCookiesToContainer(response.Request.Url, cookieHeaders, container);
+            AddCookiesToContainer(response.Request, cookieHeaders, container);
 
             if (response.Request.StoreResponseCookie)
             {
@@ -243,22 +335,29 @@ namespace NzbDrone.Common.Http
                 {
                     var persistentCookieContainer = _cookieContainerCache.Get("container", () => new CookieContainer());
 
-                    AddCookiesToContainer(response.Request.Url, cookieHeaders, persistentCookieContainer);
+                    AddCookiesToContainer(response.Request, cookieHeaders, persistentCookieContainer);
                 }
             }
         }
 
-        private void AddCookiesToContainer(HttpUri url, string[] cookieHeaders, CookieContainer container)
+        private void AddCookiesToContainer(HttpRequest request, string[] cookieHeaders, CookieContainer container)
         {
             foreach (var cookieHeader in cookieHeaders)
             {
                 try
                 {
-                    container.SetCookies((Uri)url, cookieHeader);
+                    container.SetCookies((Uri)request.Url, cookieHeader);
                 }
                 catch (Exception ex)
                 {
-                    _logger.Debug(ex, "Invalid cookie in {0}", url);
+                    if (request.OmitSensitiveDiagnostics)
+                    {
+                        _logger.Debug("Ignoring invalid HTTP response cookie.");
+                    }
+                    else
+                    {
+                        _logger.Debug(ex, "Invalid cookie in {0}", request.Url);
+                    }
                 }
             }
         }
@@ -275,21 +374,26 @@ namespace NzbDrone.Common.Http
                     fileInfo.Directory.Create();
                 }
 
-                _logger.Debug("Downloading [{0}] to [{1}]", url, fileName);
-
+                _logger.Debug("Starting HTTP file download.");
                 var stopWatch = Stopwatch.StartNew();
+                HttpStatusCode statusCode;
+                long bytesDownloaded;
                 await using (var fileStream = new FileStream(fileNamePart, FileMode.Create, FileAccess.ReadWrite))
                 {
                     var request = new HttpRequest(url);
                     request.AllowAutoRedirect = true;
                     request.ResponseStream = fileStream;
                     request.RequestTimeout = TimeSpan.FromSeconds(300);
+                    request.OmitSensitiveDiagnostics = true;
                     var response = await GetAsync(request);
 
                     if (response.Headers.ContentType != null && response.Headers.ContentType.Contains("text/html"))
                     {
                         throw new HttpException(request, response, "Site responded with html content.");
                     }
+
+                    statusCode = response.StatusCode;
+                    bytesDownloaded = fileStream.Length;
                 }
 
                 stopWatch.Stop();
@@ -300,7 +404,7 @@ namespace NzbDrone.Common.Http
                 }
 
                 File.Move(fileNamePart, fileName);
-                _logger.Debug("Downloading Completed. took {0:0}s", stopWatch.Elapsed.Seconds);
+                _logger.Debug("Completed file download (HTTP {0}, {1} bytes, {2} ms).", (int)statusCode, bytesDownloaded, stopWatch.ElapsedMilliseconds);
             }
             finally
             {

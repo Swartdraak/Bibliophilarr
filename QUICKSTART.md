@@ -15,11 +15,10 @@ Start in this order:
 
 ## Prerequisites
 
-- .NET SDK: the exact version pinned in [global.json](global.json)
-  (currently `10.0.400`, feature band `10.0.x`, rollForward `latestFeature`).
-  The repository fails to build if the required SDK is absent. Use
-  `dotnet --list-sdks` to verify the installed SDK and the
-  `dotnet --version` to confirm the selected SDK matches the pin.
+- .NET 10 SDK for source builds. [global.json](global.json) sets `10.0.100`
+  with `latestFeature` roll-forward and prereleases disabled. Use
+  `dotnet --list-sdks` to list installed versions and `dotnet --version` from
+  the repository root to confirm the selected SDK.
 - Node.js 22.x
 - Yarn 1.22.x
 - Git
@@ -157,7 +156,32 @@ Expected outcome:
 
 - `/ping` returns `200`.
 - The packaged runtime starts without any manual UI copy step.
+- Opening the WebUI directly on localhost with a fresh data directory starts
+  first-account setup. Use the built-in browser form to create the account.
 - `_tests/net10.0/linux-x64` is reserved for test execution only.
+
+### Native runtime troubleshooting
+
+For a framework-dependent archive, `Bibliophilarr.runtimeconfig.json` lists the
+required `Microsoft.NETCore.App` and `Microsoft.AspNetCore.App` frameworks.
+Run `dotnet --list-runtimes` to check the frameworks installed for the binary's
+architecture. The launcher reports its selected directory under `.NET location`
+when a framework is missing.
+
+If the launcher selects an older runtime and you already have a compatible
+installation, set the runtime directory for that launch. The following example
+uses a Linux x64 system installation at `/usr/lib/dotnet`.
+
+```bash
+bibliophilarr_dotnet_dir=/usr/lib/dotnet
+"$bibliophilarr_dotnet_dir/dotnet" --list-runtimes
+DOTNET_ROOT="$bibliophilarr_dotnet_dir" \
+  DOTNET_ROOT_X64="$bibliophilarr_dotnet_dir" ./Bibliophilarr
+```
+
+Use the runtime directory on your system. Start the extracted binary from its
+archive directory, then open `http://127.0.0.1:8787` for first-account setup on a
+fresh profile.
 
 Optional runtime cloud-services endpoint:
 
@@ -189,6 +213,36 @@ Hardcover token startup override:
 - `BIBLIOPHILARR_HARDCOVER_API_TOKEN` can be set before startup to provide the Hardcover API token without entering it through the UI.
 - This value now participates in Hardcover provider enablement as well as request authentication, so a pre-start environment token is sufficient even when the persisted `HardcoverApiToken` config value is empty.
 - Both plain tokens and `Bearer ...` values are accepted.
+
+### Create the first account from a terminal
+
+Use the local WebUI for interactive setup. For terminal provisioning, start a
+fresh instance and use its loopback URL, including any configured URL Base.
+Fetch the bootstrap token and submit the first-user form using the same cookie.
+This example uses Bash, curl and jq.
+
+```bash
+(
+  set -e
+  base=http://127.0.0.1:8787
+  cookies=$(mktemp)
+  trap 'rm -f "$cookies"' EXIT
+  tokens=$(curl -fsS --cookie-jar "$cookies" "$base/bootstrap")
+  header=$(jq -er '.headerName' <<<"$tokens")
+  request_token=$(jq -er '.requestToken' <<<"$tokens")
+  read -r -p 'Account name: ' username
+  read -rs -p 'Password: ' password
+  printf '\n' >&2
+  printf '%s' "$password" | curl -fsS --cookie "$cookies" \
+    --header "$header: $request_token" \
+    --data-urlencode "username=$username" --data-urlencode 'password@-' \
+    "$base/bootstrap"
+  printf '\n'
+)
+```
+
+A successful submission returns HTTP 200. Subsequent valid submissions return
+HTTP 409 because the initial account already exists.
 
 ### Logging and diagnostics
 
@@ -248,11 +302,35 @@ dotnet test src/NzbDrone.Common.Test/Bibliophilarr.Common.Test.csproj \
   -p:Platform=Posix -r linux-x64 --filter "Name~should_not_follow_redirects"
 ```
 
-For the legacy shell-based test runner:
+For the packaged shell test runner, build the solution and point `TEST_DIR` to
+its test assemblies:
 
 ```bash
-./test.sh Linux Unit Test
+dotnet build src/Bibliophilarr.sln -c Release -p:Platform=Posix
+TEST_DIR="$PWD/_tests/net10.0" ./test.sh Linux Unit Test
 ```
+
+Use `Integration` in place of `Unit` to select integration cases or
+`Coverage` in place of `Test` to write coverage reports to `CoverageResults/`.
+When using an unpacked RID test package, run its `test.sh` from the directory
+containing the test assemblies. The package includes the coverage settings,
+OpenAPI specification and build inputs used by the repository contract
+tests. Coverage uses the packaged symbols for Bibliophilarr assemblies.
+The [package browser smoke](tests/browser/CATALOGUE.md) covers signed WebUI
+workflows in its own disposable instance.
+
+Verify authenticated copy import and restart persistence for both formats of
+one work in a disposable SQLite profile:
+
+```bash
+dotnet test src/NzbDrone.Host.Test/Bibliophilarr.Host.Test.csproj \
+  -p:Platform=Posix \
+  --filter 'FullyQualifiedName~ShouldPreserveApiImportedEbookAndAudiobookAcrossHostReopen'
+```
+
+The fixture creates and stops the host, reopens the same database, and checks
+both editions, file associations, format status, and file bytes. It uses
+fixture metadata and a temporary library.
 
 Metadata extraction and import-identification verification (targeted):
 
@@ -378,6 +456,36 @@ legacy single-format behavior is preserved exactly.
 
 See [MIGRATION_PLAN.md](MIGRATION_PLAN.md) (TD-DUAL-FORMAT-001) for full
 architecture details.
+
+### Reconcile verified legacy work records
+
+Use the numeric IDs from the book API to identify the legacy source record and
+the verified target. Send a preview through the authenticated
+`POST /api/v1/command` endpoint.
+
+```json
+{
+  "name": "ReconcileCatalogueWorks",
+  "sourceBookId": 101,
+  "targetBookId": 202,
+  "dryRun": true
+}
+```
+
+Check the command result at `GET /api/v1/command/{id}` and review its event
+before approving an apply with `dryRun` set to `false`. Omitting `dryRun`
+selects preview mode. The command checks the verified provider identity, author,
+series and monitoring state. A successful apply keeps the target work identity
+and preserves both formats, edition IDs, file IDs and tracked paths. The source
+bookmark resolves to the target after the merge.
+
+For a split-format duplicate with a linked Hardcover ebook and a linked Open
+Library audiobook, set `verifyOpenLibraryIsbnBridge` to `true` in the preview.
+Bibliophilarr reads the ebook's ISBN from its stored edition and verifies the
+exact Open Library work and author credit. Keep Open Library enabled. The
+preview stops if the identity, file links, or provider response leave the merge
+uncertain. An apply verifies the records again before moving any catalogue
+links. Use the same option for the approved apply.
 
 ## Container resource limits
 

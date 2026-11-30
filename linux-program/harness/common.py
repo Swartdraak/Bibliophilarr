@@ -6,11 +6,14 @@ materialized runner plan binds. Secrets are read only through os.environ values
 that the runner's secret_env broker projects from the task-scoped credential file.
 Never prints secret values; emits named boolean assertions only.
 """
+import http.cookiejar
+import json
 import os
 import sys
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from hashlib import pbkdf2_hmac
 
 sys.path.insert(0, '/opt/onyx-testkit')
 from onyx_http_check import request_json  # noqa: E402
@@ -76,6 +79,29 @@ def get_form(url, data, timeout=60, headers=None, opener=None):
         return 0, {}, b''
 
 
+def bootstrap_first_user(username, password, timeout=60):
+    """Provision a first user through the local terminal's cookie/token handshake."""
+    url = app_url().rstrip('/') + '/bootstrap'
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    )
+    status, _, raw = get(url, timeout=timeout, opener=opener)
+    if status != 200:
+        return status
+    try:
+        tokens = json.loads(raw)
+        header = tokens['headerName']
+        token = tokens['requestToken']
+        if not isinstance(header, str) or not isinstance(token, str) or not header or not token:
+            return 0
+    except (ValueError, TypeError, KeyError):
+        return 0
+    status, _, _ = get_form(url, {'username': username, 'password': password},
+                            timeout=timeout, headers={header: token}, opener=opener)
+    return status
+
+
 def post_json(url, payload, headers=None, timeout=30, max_bytes=2_000_000):
     return request_json('POST', url, payload=payload, headers=headers,
                         timeout=timeout, max_bytes=max_bytes)
@@ -97,6 +123,10 @@ def fetch_api_key():
         return root.findtext('ApiKey', '').strip()
     except (OSError, ET.ParseError):
         return None
+
+
+def derive_api_key_witness(api_key, salt):
+    return pbkdf2_hmac('sha256', api_key.encode(), salt, 600_000)
 
 
 def auth_headers(api_key):

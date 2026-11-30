@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.SQLite;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -93,9 +94,9 @@ namespace NzbDrone.Host
                         {
                             new HostBuilder()
                                 .UseServiceProviderFactory(new DryIocServiceProviderFactory(new Container(rules => rules.WithNzbDroneRules())))
-                                .ConfigureContainer<IContainer>(c =>
+                                .ConfigureContainer<DryIocServiceProvider>(provider =>
                                 {
-                                    c.AutoAddServices(Bootstrap.ASSEMBLIES)
+                                    provider.Container.AutoAddServices(Bootstrap.ASSEMBLIES)
                                         .AddNzbDroneLogger()
                                         .AddDatabase()
                                         .AddStartupContext(startupContext)
@@ -107,7 +108,7 @@ namespace NzbDrone.Host
                                     ConfigureOptions<PostgresOptions>(services, config, "Postgres");
                                     ConfigureOptions<AppOptions>(services, config, "App");
                                     ConfigureOptions<AuthOptions>(services, config, "Auth");
-                                    ConfigureOptions<ServerOptions>(services, config, "Server");
+                                    ConfigureServerOptions(services, config);
                                     ConfigureOptions<LogOptions>(services, config, "Log");
                                     ConfigureOptions<UpdateOptions>(services, config, "Update");
                                 }).Build();
@@ -148,8 +149,7 @@ namespace NzbDrone.Host
             var config = GetConfiguration(context);
             RejectLegacyConfigurationKeys(config);
 
-            var bindAddress = config.GetValue<string>($"Bibliophilarr:Server:{nameof(ServerOptions.BindAddress)}")
-                              ?? config.GetValue(nameof(ConfigFileProvider.BindAddress), "*");
+            var bindAddress = GetServerBindAddress(config);
             var port = GetServerPort(config);
             var sslPort = config.GetValue<int?>($"Bibliophilarr:Server:{nameof(ServerOptions.SslPort)}")
                           ?? config.GetValue(nameof(ConfigFileProvider.SslPort), 6868);
@@ -170,9 +170,9 @@ namespace NzbDrone.Host
             return new HostBuilder()
                 .UseContentRoot(Directory.GetCurrentDirectory())
                 .UseServiceProviderFactory(new DryIocServiceProviderFactory(new Container(rules => rules.WithNzbDroneRules())))
-                .ConfigureContainer<IContainer>(c =>
+                .ConfigureContainer<DryIocServiceProvider>(provider =>
                 {
-                    c.AutoAddServices(Bootstrap.ASSEMBLIES)
+                    provider.Container.AutoAddServices(Bootstrap.ASSEMBLIES)
                         .AddNzbDroneLogger()
                         .AddDatabase()
                         .AddStartupContext(context)
@@ -183,7 +183,7 @@ namespace NzbDrone.Host
                     ConfigureOptions<PostgresOptions>(services, config, "Postgres");
                     ConfigureOptions<AppOptions>(services, config, "App");
                     ConfigureOptions<AuthOptions>(services, config, "Auth");
-                    ConfigureOptions<ServerOptions>(services, config, "Server");
+                    ConfigureServerOptions(services, config);
                     ConfigureOptions<LogOptions>(services, config, "Log");
                     ConfigureOptions<UpdateOptions>(services, config, "Update");
                 })
@@ -253,16 +253,23 @@ namespace NzbDrone.Host
             return ApplicationModes.Interactive;
         }
 
-        private static IConfiguration GetConfiguration(StartupContext context)
+        internal static IConfiguration GetConfiguration(StartupContext context)
         {
             var appFolder = new AppFolderInfo(context);
             var configPath = appFolder.GetConfigPath();
 
             try
             {
-                return new ConfigurationBuilder()
-                    .AddXmlFile(configPath, optional: true, reloadOnChange: false)
-                    .AddInMemoryCollection(new List<KeyValuePair<string, string>> { new ("dataProtectionFolder", appFolder.GetDataProtectionPath()) })
+                var config = new ConfigurationManager();
+                config.AddXmlFile(configPath, optional: true, reloadOnChange: false);
+
+                // These fallbacks come only from the file, before environment variables are added.
+                return config.AddInMemoryCollection(new Dictionary<string, string>
+                    {
+                        ["dataProtectionFolder"] = appFolder.GetDataProtectionPath(),
+                        [nameof(ConfigFileProvider.Port)] = config[nameof(ConfigFileProvider.Port)] ?? config["Server:Port"],
+                        [nameof(ConfigFileProvider.BindAddress)] = config[nameof(ConfigFileProvider.BindAddress)] ?? config["Server:BindAddress"]
+                    })
                     .AddEnvironmentVariables()
                     .Build();
             }
@@ -281,9 +288,46 @@ namespace NzbDrone.Host
 
         internal static int GetServerPort(IConfiguration config)
         {
+            return GetServerPortOverride(config) ?? config.GetValue(nameof(ConfigFileProvider.Port), 8787);
+        }
+
+        internal static string GetServerBindAddress(IConfiguration config)
+        {
+            return GetServerBindAddressOverride(config) ?? config.GetValue(nameof(ConfigFileProvider.BindAddress), "*");
+        }
+
+        private static string GetServerBindAddressOverride(IConfiguration config)
+        {
+            var canonical = config.GetValue<string>("Bibliophilarr:Server:BindAddress");
+            if (canonical != null)
+            {
+                return canonical;
+            }
+
+            var historical = config.GetValue<string>("Bibliophilarr_Server:BindAddress");
+            if (historical != null && historical != "*" && !string.Equals(historical, "localhost", StringComparison.OrdinalIgnoreCase) &&
+                !IPAddress.TryParse(historical, out _))
+            {
+                throw new BibliophilarrStartupException("BIBLIOPHILARR_SERVER__BINDADDRESS must be an IP address, localhost, or *.");
+            }
+
+            return historical;
+        }
+
+        private static int? GetServerPortOverride(IConfiguration config)
+        {
             return config.GetValue<int?>("Bibliophilarr:Server:Port")
-                   ?? config.GetValue<int?>("Bibliophilarr_Server:Port")
-                   ?? config.GetValue(nameof(ConfigFileProvider.Port), 8787);
+                   ?? config.GetValue<int?>("Bibliophilarr_Server:Port");
+        }
+
+        internal static void ConfigureServerOptions(IServiceCollection services, IConfiguration config)
+        {
+            ConfigureOptions<ServerOptions>(services, config, "Server");
+            services.PostConfigure<ServerOptions>(options =>
+            {
+                options.Port ??= GetServerPortOverride(config);
+                options.BindAddress ??= GetServerBindAddressOverride(config);
+            });
         }
 
         private static void ConfigureOptions<T>(IServiceCollection services, IConfiguration config, string sectionName)

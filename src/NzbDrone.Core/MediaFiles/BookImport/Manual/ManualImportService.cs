@@ -14,6 +14,7 @@ using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Download.TrackedDownloads;
+using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.MetadataSource;
@@ -48,6 +49,7 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
         private readonly IDownloadedBooksImportService _downloadedTracksImportService;
         private readonly IProvideImportItemService _provideImportItemService;
         private readonly IEventAggregator _eventAggregator;
+        private readonly ICommandResultReporter _commandResultReporter;
         private readonly Logger _logger;
 
         public ManualImportService(IDiskProvider diskProvider,
@@ -66,6 +68,7 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
                                    IDownloadedBooksImportService downloadedTracksImportService,
                                    IProvideImportItemService provideImportItemService,
                                    IEventAggregator eventAggregator,
+                                   ICommandResultReporter commandResultReporter,
                                    Logger logger)
         {
             _diskProvider = diskProvider;
@@ -84,6 +87,7 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
             _downloadedTracksImportService = downloadedTracksImportService;
             _provideImportItemService = provideImportItemService;
             _eventAggregator = eventAggregator;
+            _commandResultReporter = commandResultReporter;
             _logger = logger;
         }
 
@@ -128,6 +132,10 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
 
                 var decision = _importDecisionMaker.GetImportDecisions(files, idOverride, null, config);
                 var result = MapItem(decision.First(), downloadId, replaceExistingFiles, false);
+                if (downloadId.IsNullOrWhiteSpace())
+                {
+                    ValidatePreviewMatch(result, author);
+                }
 
                 if (result.Author == null && author != null)
                 {
@@ -203,6 +211,14 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
 
             var allItems = newItems.Concat(existingItems).ToList();
 
+            if (downloadId.IsNullOrWhiteSpace())
+            {
+                foreach (var item in allItems)
+                {
+                    ValidatePreviewMatch(item, author);
+                }
+            }
+
             // Ensure author is set from override when file identification didn't assign one
             if (author != null)
             {
@@ -213,6 +229,42 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
             }
 
             return allItems;
+        }
+
+        private void ValidatePreviewMatch(ManualImportItem item, Author authorOverride)
+        {
+            if (item.Book == null && item.Edition == null)
+            {
+                return;
+            }
+
+            var owner = item.Author ?? authorOverride;
+            var localOwnerMatches = owner is { Id: > 0, AuthorMetadataId: > 0 } &&
+                                    item.Book is { Id: > 0 } && owner.AuthorMetadataId == item.Book.AuthorMetadataId &&
+                                    (authorOverride == null || owner.Id == authorOverride.Id);
+            var edition = item.Edition;
+            if (localOwnerMatches && edition is { Id: 0 } && edition.ForeignEditionId.IsNotNullOrWhiteSpace())
+            {
+                edition = _editionService.GetEditionByForeignEditionId(edition.ForeignEditionId);
+            }
+
+            // The preview and manual import command use the foreign ID to carry the exact edition.
+            if (localOwnerMatches && edition is { Id: > 0 } && edition.BookId == item.Book.Id &&
+                edition.ForeignEditionId.IsNotNullOrWhiteSpace() && ImportFormat.IsCompatible(item.Path, edition))
+            {
+                item.Edition = edition;
+                return;
+            }
+
+            if (!localOwnerMatches)
+            {
+                item.Author = null;
+            }
+
+            item.Book = null;
+            item.Edition = null;
+            item.Rejections = item.Rejections.Append(new Rejection(
+                "No matching edition in the library. Add the book or select a local edition before importing.")).ToList();
         }
 
         public List<ManualImportItem> UpdateItems(List<ManualImportItem> items)
@@ -390,18 +442,12 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
             var importedTrackedDownload = new List<ManuallyImportedFile>();
             var bookIds = message.Files.GroupBy(e => e.BookId).ToList();
             var fileCount = 0;
+            var hasPreparedFile = false;
 
             foreach (var importBookId in bookIds)
             {
                 var bookImportDecisions = new List<ImportDecision<LocalBook>>();
-
-                // turn off anyReleaseOk if specified
-                if (importBookId.First().DisableReleaseSwitching)
-                {
-                    var book = _bookService.GetBook(importBookId.First().BookId);
-                    book.AnyEditionOk = false;
-                    _bookService.UpdateBook(book);
-                }
+                Book bookToLock = null;
 
                 foreach (var file in importBookId)
                 {
@@ -424,31 +470,42 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
                     var author = _authorService.GetAuthor(file.AuthorId);
                     var book = _bookService.GetBook(file.BookId);
 
-                    var edition = _editionService.GetEditionByForeignEditionId(file.ForeignEditionId);
-                    if (edition == null && file.ForeignEditionId != null)
+                    Edition edition;
+                    if (file.ForeignEditionId == null)
                     {
-                        var tuple = _metadataOrchestrator.GetBookInfo(book.ForeignBookId);
-                        edition = tuple.Item2.Editions.Value.SingleOrDefault(x => x.ForeignEditionId == file.ForeignEditionId);
-                    }
-
-                    // Issue #307: when the client omits the edition (ForeignEditionId
-                    // is null) or names an edition that cannot be resolved, a book that
-                    // has a monitored edition must not be stranded unmapped.  Default to
-                    // the book's monitored edition (mirroring the event-path fallback in
-                    // ImportApprovedBooks) so the file is persisted mapped (EditionId>0)
-                    // instead of persisting an unmapped BookFile (EditionId=0).
-                    if (edition == null)
-                    {
-                        var monitoredEdition = book.Editions?.Value?.FirstOrDefault(x => x.Monitored);
-                        if (monitoredEdition != null)
+                        // Issue #307: an omitted selection may use a compatible monitored edition.
+                        edition = book.Editions?.Value?.FirstOrDefault(x => x.Monitored &&
+                            (x.BookId == 0 || x.BookId == book.Id) && ImportFormat.IsCompatible(file.Path, x));
+                        if (edition != null)
                         {
                             _logger.ProgressInfo(
                                 "Manual import of {0}: no resolvable edition (ForeignEditionId={1}), defaulting to the book's monitored edition {2} (book {3}).",
                                 file.Path,
-                                file.ForeignEditionId ?? "<null>",
-                                monitoredEdition.ForeignEditionId ?? monitoredEdition.Id.ToString(),
+                                "<null>",
+                                edition.ForeignEditionId ?? edition.Id.ToString(),
                                 book.ForeignBookId);
-                            edition = monitoredEdition;
+                        }
+                    }
+                    else
+                    {
+                        edition = _editionService.GetEditionByForeignEditionId(file.ForeignEditionId);
+                        if (edition == null)
+                        {
+                            try
+                            {
+                                var providerBook = _metadataOrchestrator.GetBookInfo(book.ForeignBookId)?.Item2;
+                                var matches = providerBook?.Editions?.Value?.Where(x => x.ForeignEditionId == file.ForeignEditionId)
+                                    .Take(2)
+                                    .ToList();
+                                if (matches?.Count == 1)
+                                {
+                                    edition = matches[0];
+                                }
+                            }
+                            catch (Exception ex) when (ex is BookNotFoundException or MetadataProviderUnavailableException)
+                            {
+                                // An unavailable lookup cannot confirm this selection. Hold this file and continue the batch.
+                            }
                         }
                     }
 
@@ -479,31 +536,46 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
                         importDecision.Reject(new Rejection($"Destination author folder {author.Path} is not in a Root Folder"));
                     }
 
-                    // Issue #295: when a book mapping was provided but no edition
-                    // could be resolved (including the #307 case where the book has
-                    // no monitored edition to default to), the import would persist
-                    // a BookFile with EditionId=0 (unmapped) while reporting 202
-                    // success.  Reject the decision explicitly so the caller is not
-                    // told a no-op import succeeded.  (Issue #307: when the book
-                    // DOES have a monitored edition, the code above defaults to it,
-                    // so this guard only fires for genuinely unresolvable imports.)
+                    // Issue #295: keep unresolved mappings out of persistence.
                     if (importDecision.Item.Book != null && importDecision.Item.Edition == null &&
                         !importDecision.Rejections.Any())
                     {
-                        _logger.Warn(
-                            "Manual import of {0}: book {1} mapped but no resolvable edition (ForeignEditionId={2}). " +
-                            "Importing would leave the file unmapped (EditionId=0); rejecting to avoid a silent no-op.",
-                            file.Path,
-                            book.ForeignBookId,
-                            file.ForeignEditionId ?? "<null>");
-                        importDecision.Reject(new Rejection(
-                            $"Cannot import: book {book.ForeignBookId} has no resolvable edition for this file " +
-                            "(ForeignEditionId=" + (file.ForeignEditionId ?? "null") + "). " +
-                            "The file would be left unmapped (EditionId=0)."));
+                        if (file.ForeignEditionId != null)
+                        {
+                            const string reason = "The selected edition could not be resolved. Refresh the book and select an edition again.";
+                            _logger.Debug("Held manual import selection for work {0} at file {1}", book.Id, fileCount + 1);
+                            _logger.Warn("Manual import of a selected file held: {0}", reason);
+                            importDecision.Reject(new Rejection(reason));
+                        }
+                        else
+                        {
+                            _logger.Warn(
+                                "Manual import of {0}: book {1} mapped but no resolvable edition (ForeignEditionId={2}). " +
+                                "Importing would leave the file unmapped (EditionId=0); rejecting to avoid a silent no-op.",
+                                file.Path,
+                                book.ForeignBookId,
+                                "<null>");
+                            importDecision.Reject(new Rejection(
+                                $"Cannot import: book {book.ForeignBookId} has no resolvable edition for this file " +
+                                "(ForeignEditionId=null). The file would be left unmapped (EditionId=0)."));
+                        }
                     }
 
+                    if (file.DisableReleaseSwitching && importDecision.Approved && edition != null &&
+                        (edition.BookId == 0 || edition.BookId == book.Id) && ImportFormat.IsCompatible(file.Path, edition))
+                    {
+                        bookToLock = book;
+                    }
+
+                    hasPreparedFile |= importDecision.Approved;
                     bookImportDecisions.Add(importDecision);
                     fileCount += 1;
+                }
+
+                if (bookToLock != null)
+                {
+                    bookToLock.AnyEditionOk = false;
+                    _bookService.UpdateBook(bookToLock);
                 }
 
                 var downloadId = importBookId.Select(x => x.DownloadId).FirstOrDefault(x => x.IsNotNullOrWhiteSpace());
@@ -532,7 +604,45 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
                 }
             }
 
-            _logger.ProgressTrace("Manually imported {0} files", imported.Count);
+            var importedCount = imported.Count(result => result.Result == ImportResultType.Imported);
+            var preservedCount = imported.Count(result => result.PreservedExistingFileId.HasValue);
+            _logger.ProgressTrace("Manually imported {0} files and preserved {1} existing files", importedCount, preservedCount);
+            if (message.Files.Count > 0 && importedCount == 0 && preservedCount == 0)
+            {
+                if (hasPreparedFile)
+                {
+                    // Result details may contain paths or provider IDs. Promote only fixed server messages.
+                    var reasons = imported.SelectMany(result => result.Errors)
+                        .Where(reason => reason is
+                            "File format does not match the selected edition" or
+                            "The selected edition belongs to a different work" or
+                            "Missing author, book, or edition for import" or
+                            "Failed to prepare book for import" or
+                            "Failed to import book, root folder missing." or
+                            "Failed to import book, destination already exists." or
+                            "Failed to import book, permissions error" or
+                            "Failed to import book, unable to move existing file to the Recycle Bin." or
+                            "Failed to import book, error communicating with Calibre.  Check log for details." or
+                            "Failed to import book.")
+                        .Distinct(StringComparer.Ordinal)
+                        .Take(3)
+                        .ToList();
+                    if (reasons.Count == 0)
+                    {
+                        _logger.ProgressInfo("No files were imported.");
+                    }
+                    else
+                    {
+                        _logger.ProgressInfo("No files were imported. {0}", string.Join(" | ", reasons));
+                    }
+                }
+                else
+                {
+                    _logger.ProgressInfo("No files were eligible for manual import.");
+                }
+
+                _commandResultReporter.Report(CommandResult.Unsuccessful);
+            }
 
             foreach (var groupedTrackedDownload in importedTrackedDownload.GroupBy(i => i.TrackedDownload.DownloadItem.DownloadId).ToList())
             {
@@ -554,10 +664,10 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Manual
                     }
                 }
 
-                var importedCount = groupedTrackedDownload.Select(c => c.ImportResult)
+                var importedDownloadCount = groupedTrackedDownload.Select(c => c.ImportResult)
                     .Count(c => c.Result == ImportResultType.Imported);
                 var downloadItemCount = Math.Max(1, trackedDownload.RemoteBook?.Books.Count ?? 1);
-                var allItemsImported = importedCount >= downloadItemCount;
+                var allItemsImported = importedDownloadCount >= downloadItemCount;
 
                 if (allItemsImported)
                 {

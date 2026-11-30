@@ -7,9 +7,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using NLog;
 using NzbDrone.Common.Cache;
+using NzbDrone.Common.EnvironmentInfo;
 using NzbDrone.Common.Http;
 using NzbDrone.Common.TPL;
 using NzbDrone.Core.Books;
+using NzbDrone.Core.MetadataSource.GoogleBooks;
+using NzbDrone.Core.MetadataSource.Hardcover;
 using Polly;
 using Polly.CircuitBreaker;
 
@@ -30,12 +33,16 @@ namespace NzbDrone.Core.MetadataSource
     /// </summary>
     public class BookSearchFallbackExecutionService : IBookSearchFallbackExecutionService
     {
+        private const string FallbackSearchOperation = "fallback-search";
+
         // When request count reaches this fraction of the provider's MaxRequests
         // within its time window, switch to degraded (slower) request spacing.
         private const double NearCeilingRatio = 0.85;
 
         // Number of consecutive failures before the circuit breaker opens.
         private const int CircuitBreakerFailureThreshold = 3;
+
+        internal static readonly TimeSpan ServerErrorCooldown = TimeSpan.FromMinutes(2);
 
         // How long the circuit breaker stays open before allowing a probe request.
         private static readonly TimeSpan CircuitBreakerBreakDuration = TimeSpan.FromMinutes(2);
@@ -49,29 +56,37 @@ namespace NzbDrone.Core.MetadataSource
         // How long to suppress all requests after the provider becomes unhealthy.
         private static readonly TimeSpan UnhealthySuppression = TimeSpan.FromMinutes(10);
 
-        // Cooldown after receiving a 5xx server error before retrying.
-        private static readonly TimeSpan ServerErrorCooldown = TimeSpan.FromMinutes(2);
+        // Provider health represents the remaining delay as integer seconds.
+        private static readonly TimeSpan MaximumRetryAfterCooldown = TimeSpan.FromSeconds(int.MaxValue);
 
         // Cooldown after a non-server failure (e.g. timeout, parse error).
         private static readonly TimeSpan FailureCooldown = TimeSpan.FromSeconds(45);
 
         private readonly IRateLimitService _rateLimitService;
         private readonly IProviderTelemetryService _providerTelemetryService;
+        private readonly IMetadataProviderTelemetryService _operationTelemetry;
         private readonly IMetadataProviderRegistry _providerRegistry;
         private readonly ConcurrentDictionary<string, DateTime> _cooldownStore;
         private readonly ConcurrentDictionary<string, RateLimitWindowState> _rateLimitWindowStore;
         private readonly ConcurrentDictionary<string, ResiliencePipeline<List<Book>>> _circuitBreakers;
+        private readonly HardcoverRateLimitGate _hardcoverRateLimitGate;
+        private readonly InventaireRateLimitGate _inventaireRateLimitGate;
         private readonly Logger _logger;
 
         public BookSearchFallbackExecutionService(IRateLimitService rateLimitService,
                                                   IProviderTelemetryService providerTelemetryService,
+                                                  IMetadataProviderTelemetryService operationTelemetry,
                                                   IMetadataProviderRegistry providerRegistry,
                                                   ICacheManager cacheManager,
-                                                  Logger logger)
+                                                  Logger logger,
+                                                  IAppFolderInfo appFolderInfo = null)
         {
             _rateLimitService = rateLimitService;
             _providerTelemetryService = providerTelemetryService;
+            _operationTelemetry = operationTelemetry;
             _providerRegistry = providerRegistry;
+            _hardcoverRateLimitGate = HardcoverRateLimitGate.Get(cacheManager, appFolderInfo, logger);
+            _inventaireRateLimitGate = InventaireRateLimitGate.Get(cacheManager);
             _cooldownStore = cacheManager.GetCache<ConcurrentDictionary<string, DateTime>>(GetType(), "fallbackProviderCooldowns")
                 .Get("fallbackProviderCooldowns", () => new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase));
             _rateLimitWindowStore = cacheManager.GetCache<ConcurrentDictionary<string, RateLimitWindowState>>(GetType(), "fallbackProviderRateLimitWindows")
@@ -93,10 +108,8 @@ namespace NzbDrone.Core.MetadataSource
                 return new List<Book>();
             }
 
-            if (TryGetActiveCooldown(provider.ProviderName, out var remaining))
+            if (SkipIfCoolingDown(provider))
             {
-                UpdateRateLimitHealth(provider, 0, remaining);
-                _logger.Debug("Skipping fallback provider {0} for {1:F0}s because cooldown is active", provider.ProviderName, remaining.TotalSeconds);
                 return new List<Book>();
             }
 
@@ -112,20 +125,37 @@ namespace NzbDrone.Core.MetadataSource
             }
 
             _rateLimitService.WaitAndPulse("metadata-fallback", provider.ProviderName, GetRateLimitInterval(provider, health));
-            var rateLimitSnapshot = TrackRateLimitWindow(provider);
+            if (SkipIfCoolingDown(provider))
+            {
+                return new List<Book>();
+            }
+
+            var google = provider as GoogleBooksFallbackSearchProvider;
+            var trackWindowAfterAttempt = google != null || provider is HardcoverFallbackSearchProvider;
+            var rateLimitSnapshot = trackWindowAfterAttempt ? 0 : TrackRateLimitWindow(provider);
             UpdateRateLimitHealth(provider, rateLimitSnapshot, TimeSpan.Zero);
 
             var watch = Stopwatch.StartNew();
             var pipeline = GetOrCreateCircuitBreaker(provider.ProviderName);
+            var attempted = false;
+            var returnedNull = false;
+            var resultCount = -1;
 
             try
             {
-                var books = pipeline.Execute((_) => provider.Search(title, author) ?? new List<Book>(), CancellationToken.None);
+                var books = pipeline.Execute(_ =>
+                {
+                    attempted = true;
+                    return provider.Search(title, author);
+                }, CancellationToken.None);
+                returnedNull = books == null;
+                resultCount = books?.Count ?? 0;
                 watch.Stop();
-                _providerTelemetryService.RecordSuccess(provider.ProviderName, "fallback-search", watch.Elapsed.TotalMilliseconds, books.Count);
-                ClearCooldown(provider.ProviderName);
-                UpdateRateLimitHealth(provider, rateLimitSnapshot, TimeSpan.Zero);
-                return books;
+                _providerTelemetryService.RecordSuccess(provider.ProviderName, FallbackSearchOperation, watch.Elapsed.TotalMilliseconds, resultCount);
+
+                // Another request may have updated the window and cooldown since this one started.
+                UpdateRateLimitHealth(provider, 0, TimeSpan.Zero);
+                return books ?? new List<Book>();
             }
             catch (BrokenCircuitException)
             {
@@ -135,38 +165,61 @@ namespace NzbDrone.Core.MetadataSource
                 UpdateRateLimitHealth(provider, rateLimitSnapshot, CircuitBreakerBreakDuration);
                 return new List<Book>();
             }
+            catch (GoogleBooksRequestOnCooldownException)
+            {
+                attempted = false;
+                SkipIfCoolingDown(provider);
+                return new List<Book>();
+            }
+            catch (TooManyRequestsException e) when (e.IsLocallySuppressed)
+            {
+                attempted = false;
+                return new List<Book>();
+            }
+            catch (TooManyRequestsException e) when (e.HardcoverCooldownUntilUtc.HasValue)
+            {
+                watch.Stop();
+                _providerTelemetryService.RecordFailure(provider.ProviderName, FallbackSearchOperation, e);
+                return new List<Book>();
+            }
             catch (TooManyRequestsException e)
             {
                 watch.Stop();
-                _providerTelemetryService.RecordFailure(provider.ProviderName, "fallback-search", e);
+                _providerTelemetryService.RecordFailure(provider.ProviderName, FallbackSearchOperation, e);
 
-                var retryAfter = e.RetryAfter > TimeSpan.Zero ? e.RetryAfter : TimeSpan.FromMinutes(5);
-                SetCooldown(provider.ProviderName, Clamp(retryAfter, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(15)));
-                UpdateRateLimitHealth(provider, rateLimitSnapshot, retryAfter);
+                var cooldown = GetRateLimitCooldown(e.RetryAfter);
+                if (google == null)
+                {
+                    SetCooldown(provider.ProviderName, cooldown);
+                }
 
-                _logger.Warn("Fallback provider {0} returned 429, dampening queries for {1:F0}s", provider.ProviderName, retryAfter.TotalSeconds);
+                UpdateRateLimitHealth(provider, rateLimitSnapshot, google == null ? cooldown : TimeSpan.Zero);
+                _logger.Warn("Fallback provider {0} returned 429, dampening queries for {1:F0}s", provider.ProviderName, cooldown.TotalSeconds);
                 return new List<Book>();
             }
-            catch (HttpException e) when (e.Response?.StatusCode == HttpStatusCode.RequestTimeout || e.Response?.HasHttpServerError == true)
+            catch (HttpException e) when (e is GoogleBooksServerErrorException ||
+                                          e.Response?.StatusCode == HttpStatusCode.RequestTimeout || e.Response?.HasHttpServerError == true)
             {
                 watch.Stop();
                 if (e.Response?.StatusCode == HttpStatusCode.RequestTimeout)
                 {
-                    _providerTelemetryService.RecordTimeout(provider.ProviderName, "fallback-search");
+                    _providerTelemetryService.RecordTimeout(provider.ProviderName, FallbackSearchOperation);
                 }
                 else
                 {
-                    _providerTelemetryService.RecordFailure(provider.ProviderName, "fallback-search", e);
+                    _providerTelemetryService.RecordFailure(provider.ProviderName, FallbackSearchOperation, e);
                 }
 
-                SetCooldown(provider.ProviderName, ServerErrorCooldown);
-                UpdateRateLimitHealth(provider, rateLimitSnapshot, ServerErrorCooldown);
+                // Google fallback 5xx already installed its deadline under the transport gate.
+                var cooldown = e is GoogleBooksServerErrorException && google != null ? TimeSpan.Zero : ServerErrorCooldown;
+                SetCooldown(provider.ProviderName, cooldown);
+                UpdateRateLimitHealth(provider, rateLimitSnapshot, cooldown);
                 return new List<Book>();
             }
             catch (Exception e)
             {
                 watch.Stop();
-                _providerTelemetryService.RecordFailure(provider.ProviderName, "fallback-search", e);
+                _providerTelemetryService.RecordFailure(provider.ProviderName, FallbackSearchOperation, e);
 
                 var healthAfterFailure = GetHealth(provider.ProviderName);
                 if (healthAfterFailure?.ConsecutiveFailures >= 2)
@@ -177,6 +230,25 @@ namespace NzbDrone.Core.MetadataSource
                 UpdateRateLimitHealth(provider, rateLimitSnapshot, TimeSpan.Zero);
 
                 return new List<Book>();
+            }
+            finally
+            {
+                if (attempted)
+                {
+                    if (trackWindowAfterAttempt)
+                    {
+                        UpdateRateLimitHealth(provider, TrackRateLimitWindow(provider), TimeSpan.Zero);
+                    }
+
+                    _operationTelemetry.Record(
+                        provider.ProviderName,
+                        FallbackSearchOperation,
+                        watch.ElapsedMilliseconds,
+                        success: resultCount >= 0 && !returnedNull,
+                        returnedNull: returnedNull,
+                        fallbackHit: resultCount > 0,
+                        resultCount: resultCount);
+                }
             }
         }
 
@@ -261,6 +333,14 @@ namespace NzbDrone.Core.MetadataSource
             }
 
             var cooldownUntil = cooldownRemaining > TimeSpan.Zero ? now.Add(cooldownRemaining) : (DateTime?)null;
+            if (provider is GoogleBooksFallbackSearchProvider google &&
+                google.RequestCooldownUntilUtc > now &&
+                (!cooldownUntil.HasValue || google.RequestCooldownUntilUtc > cooldownUntil.Value))
+            {
+                cooldownUntil = google.RequestCooldownUntilUtc;
+                cooldownRemaining = cooldownUntil.Value - now;
+            }
+
             var health = GetHealth(provider.ProviderName) ?? new ProviderHealthStatus();
 
             health.RateLimitWindowRequests = requests;
@@ -292,8 +372,7 @@ namespace NzbDrone.Core.MetadataSource
                         MinimumThroughput = CircuitBreakerFailureThreshold,
                         BreakDuration = CircuitBreakerBreakDuration,
                         ShouldHandle = new PredicateBuilder<List<Book>>()
-                            .Handle<HttpException>()
-                            .Handle<TooManyRequestsException>(),
+                            .Handle<HttpException>(exception => exception is not TooManyRequestsException { IsLocallySuppressed: true }),
                         OnOpened = args =>
                         {
                             _logger.Warn("Circuit breaker opened for provider {0}", name);
@@ -331,17 +410,42 @@ namespace NzbDrone.Core.MetadataSource
             return interval < DefaultInterval ? DefaultInterval : interval;
         }
 
-        private bool TryGetActiveCooldown(string providerName, out TimeSpan remaining)
+        private bool SkipIfCoolingDown(IBookSearchFallbackProvider provider)
         {
-            remaining = TimeSpan.Zero;
-
-            if (_cooldownStore.TryGetValue(providerName, out var until) && until > DateTime.UtcNow)
+            if (!TryGetActiveCooldown(provider, out var remaining))
             {
-                remaining = until - DateTime.UtcNow;
-                return true;
+                return false;
             }
 
-            return false;
+            UpdateRateLimitHealth(provider, 0, TimeSpan.Zero);
+            _logger.Debug("Skipping fallback provider {0} for {1:F0}s because cooldown is active", provider.ProviderName, remaining.TotalSeconds);
+            return true;
+        }
+
+        private bool TryGetActiveCooldown(IBookSearchFallbackProvider provider, out TimeSpan remaining)
+        {
+            var now = DateTime.UtcNow;
+            _cooldownStore.TryGetValue(provider.ProviderName, out var until);
+
+            if (provider is GoogleBooksFallbackSearchProvider google && google.RequestCooldownUntilUtc > until)
+            {
+                until = google.RequestCooldownUntilUtc;
+            }
+
+            if (provider is HardcoverFallbackSearchProvider &&
+                _hardcoverRateLimitGate.CooldownUntilUtc is { } hardcoverDeadline && hardcoverDeadline > until)
+            {
+                until = hardcoverDeadline;
+            }
+
+            if (string.Equals(provider.ProviderName, InventaireRateLimitGate.ProviderName, StringComparison.OrdinalIgnoreCase) &&
+                _inventaireRateLimitGate.CooldownUntilUtc is { } inventaireDeadline && inventaireDeadline > until)
+            {
+                until = inventaireDeadline;
+            }
+
+            remaining = until > now ? until - now : TimeSpan.Zero;
+            return remaining > TimeSpan.Zero;
         }
 
         private void SetCooldown(string providerName, TimeSpan duration)
@@ -355,9 +459,10 @@ namespace NzbDrone.Core.MetadataSource
             _cooldownStore.AddOrUpdate(providerName, until, (_, existing) => existing > until ? existing : until);
         }
 
-        private void ClearCooldown(string providerName)
+        internal static TimeSpan GetRateLimitCooldown(TimeSpan retryAfter)
         {
-            _cooldownStore.TryRemove(providerName, out _);
+            var duration = retryAfter > TimeSpan.Zero ? retryAfter : TimeSpan.FromMinutes(5);
+            return Clamp(duration, TimeSpan.FromSeconds(30), MaximumRetryAfterCooldown);
         }
 
         private static TimeSpan Clamp(TimeSpan value, TimeSpan min, TimeSpan max)

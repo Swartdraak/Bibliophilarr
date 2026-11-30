@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using NLog;
 using NzbDrone.Common.Cache;
 using NzbDrone.Common.Extensions;
+using NzbDrone.Common.Http;
 using NzbDrone.Core.Books;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.Download;
@@ -16,7 +17,6 @@ using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch;
 using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
-using NzbDrone.Core.Qualities;
 using NzbDrone.Core.Validation;
 using HttpStatusCode = System.Net.HttpStatusCode;
 
@@ -130,7 +130,9 @@ namespace Bibliophilarr.Api.V1.Indexers
             }
             catch (ReleaseDownloadException ex)
             {
-                _logger.Error(ex, "Getting release from indexer failed");
+                var failure = ex.InnerException ?? ex;
+                var status = failure is HttpException { Response: { } response } ? (int?)response.StatusCode : null;
+                _logger.Error("Getting release from indexer failed ({0}, HTTP status {1}).", failure.GetType().Name, status);
                 throw new NzbDroneClientException(HttpStatusCode.Conflict, "Getting release from indexer failed");
             }
 
@@ -160,13 +162,7 @@ namespace Bibliophilarr.Api.V1.Indexers
                 var decisions = await _releaseSearchService.BookSearch(bookId, true, true, true);
                 if (formatType.HasValue)
                 {
-                    decisions = decisions.Where(decision =>
-                    {
-                        var remoteBook = decision.RemoteBook;
-                        var quality = remoteBook?.ParsedBookInfo?.Quality?.Quality;
-                        return remoteBook?.ResolvedFormatType == formatType ||
-                               (remoteBook?.ResolvedFormatType == null && quality != null && Quality.GetFormatType(quality) == formatType);
-                    }).ToList();
+                    decisions = decisions.Where(decision => decision.RemoteBook?.MatchesKnownFormat(formatType.Value) == true).ToList();
                 }
 
                 var prioritizedDecisions = _prioritizeDownloadDecision.PrioritizeDecisions(decisions);
