@@ -65,7 +65,6 @@ namespace NzbDrone.Core.Books
                 throw new InvalidOperationException(UnverifiedBridge);
             }
 
-            BindVerifiedLegacyRemap(connection, transaction, source, target);
             Reconcile(connection, transaction, source, target, command.DryRun, verifiedBridge);
             if (command.DryRun)
             {
@@ -281,7 +280,13 @@ namespace NzbDrone.Core.Books
 
             if (originalAssociation.BookId == 0 || originalAssociation.BookId == source.Id)
             {
-                return;
+                var openLibraryWorkId = BookWorkIdentity.GetOpenLibraryWorkId(source);
+                if (openLibraryWorkId != null && openLibraryWorkId == BookWorkIdentity.GetOpenLibraryWorkId(target))
+                {
+                    return;
+                }
+
+                throw new InvalidOperationException("The selected works have distinct Hardcover work IDs. Verify a work mapping before reconciling them.");
             }
 
             if (originalAssociation.BookId != target.Id || canonicalAssociation.BookId != target.Id ||
@@ -339,6 +344,7 @@ namespace NzbDrone.Core.Books
                 throw new InvalidOperationException("The selected works have conflicting Open Library work IDs. Verify an official work alias before reconciling them.");
             }
 
+            BindVerifiedLegacyRemap(connection, transaction, source, target);
             if (verifiedBridge == null && !BookWorkIdentity.AreCorroborated(source, target))
             {
                 throw new InvalidOperationException(insufficientEvidence);

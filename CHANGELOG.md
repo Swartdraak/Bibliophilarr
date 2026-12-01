@@ -11,6 +11,8 @@ process.
 
 - Authors > Update All now refreshes metadata for the full library and reports
   how many authors it will check.
+- Keep works with different Hardcover IDs separate when a shared ISBN or
+  series position is the only evidence they belong together.
 
 ## [2.0.0]
 
