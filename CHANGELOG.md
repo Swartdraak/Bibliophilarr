@@ -15,6 +15,8 @@ process.
   series position is the only evidence they belong together.
 - Keep existing book metadata when an exact Hardcover lookup returns a different
   work, multiple works, or a partial response with errors.
+- Fill a missing series description during Refresh Book when Hardcover returns
+  it for the exact saved work and series membership.
 
 ## [2.0.0]
 

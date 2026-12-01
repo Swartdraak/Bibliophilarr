@@ -1589,8 +1589,11 @@ namespace NzbDrone.Core.Test.MetadataSource
             var seriesRefresh = Mocker.GetMock<IRefreshSeriesService>();
             if (failure == "short-count-description")
             {
-                seriesRefresh.Verify(service => service.FillMissingHardcoverDescriptions(stored, It.Is<IReadOnlyDictionary<string, string>>(descriptions =>
-                    descriptions.Count == 1 && descriptions["hardcover:series:789"] == "Exact series description")), Times.Once());
+                seriesRefresh.Verify(service => service.FillMissingHardcoverDescriptions(
+                    stored,
+                    It.Is<IReadOnlyDictionary<string, string>>(descriptions =>
+                        descriptions.Count == 1 && descriptions["hardcover:series:789"] == "Exact series description"),
+                    null), Times.Once());
             }
 
             seriesRefresh.VerifyNoOtherCalls();
