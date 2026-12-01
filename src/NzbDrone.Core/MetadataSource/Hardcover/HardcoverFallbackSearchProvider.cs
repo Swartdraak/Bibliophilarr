@@ -1476,19 +1476,28 @@ namespace NzbDrone.Core.MetadataSource.Hardcover
                 var response = _httpClient.Post<JObject>(request);
                 var booksArray = response.Resource?.SelectToken("data.books") as JArray;
 
+                if (response.Resource?["errors"] is JArray { Count: > 0 })
+                {
+                    throw IncompleteDirectWork(workId, "Hardcover returned GraphQL errors for the requested work.");
+                }
+
                 if (booksArray == null || !booksArray.Any())
                 {
                     _logger.Debug("Hardcover direct lookup returned no result for work ID {0}.", workId);
                     return null;
                 }
 
-                var bookData = booksArray.First;
-                if (bookData is JObject work && ReadPositiveId(work["id"]) == workId && ReadWorkTitle(work["title"]) == null)
+                if (booksArray.Count != 1 || booksArray[0] is not JObject work || ReadPositiveId(work["id"]) != workId)
+                {
+                    throw IncompleteDirectWork(workId, "Hardcover did not return exactly the requested work.");
+                }
+
+                if (ReadWorkTitle(work["title"]) == null)
                 {
                     throw IncompleteWorkTitle(workId.ToString(CultureInfo.InvariantCulture));
                 }
 
-                var result = MapDirectBookResult(bookData);
+                var result = MapDirectBookResult(work);
                 if (result != null)
                 {
                     _logger.Debug("Hardcover direct lookup succeeded for work ID {0}: '{1}'.", workId, result.Title);
@@ -2042,6 +2051,12 @@ namespace NzbDrone.Core.MetadataSource.Hardcover
             }
 
             book.AuthorMetadata = metadata;
+        }
+
+        private static MetadataProviderUnavailableException IncompleteDirectWork(int workId, string reason)
+        {
+            return new MetadataProviderUnavailableException(
+                "get-book-info", FormattableString.Invariant($"hardcover:work:{workId}"), new InvalidOperationException(reason));
         }
 
         private static MetadataProviderUnavailableException IncompleteWorkTitle(string workId)

@@ -13,6 +13,8 @@ process.
   how many authors it will check.
 - Keep works with different Hardcover IDs separate when a shared ISBN or
   series position is the only evidence they belong together.
+- Keep existing book metadata when an exact Hardcover lookup returns a different
+  work, multiple works, or a partial response with errors.
 
 ## [2.0.0]
 

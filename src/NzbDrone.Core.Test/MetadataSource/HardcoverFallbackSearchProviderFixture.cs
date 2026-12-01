@@ -1080,6 +1080,43 @@ namespace NzbDrone.Core.Test.MetadataSource
             client.VerifyNoOtherCalls();
         }
 
+        [TestCase("wrong work")]
+        [TestCase("extra work")]
+        [TestCase("partial response")]
+        public void should_hold_an_unverified_exact_work_response(string scenario)
+        {
+            const string workId = "hardcover:work:543";
+            var response = JObject.Parse("""
+                {"data":{"books":[{"id":543,"title":"Fixture Title","cached_contributors":[{"author":{"id":123,"name":"Fixture Author"}}]}]}}
+                """);
+            var books = (JArray)response.SelectToken("data.books");
+            if (scenario == "wrong work")
+            {
+                books[0]["id"] = 544;
+            }
+            else if (scenario == "extra work")
+            {
+                var extra = books[0].DeepClone();
+                extra["id"] = 544;
+                books.Add(extra);
+            }
+            else
+            {
+                response["errors"] = JArray.Parse("""[{"message":"Fixture partial result"}]""");
+            }
+
+            var client = Mocker.GetMock<IHttpClient>();
+            client.Setup(service => service.Post<JObject>(It.IsAny<HttpRequest>()))
+                .Returns<HttpRequest>(request => CreateJsonResponse(request, response));
+
+            var error = Assert.Throws<MetadataProviderUnavailableException>(() => Subject.GetBookInfo(workId));
+
+            error.Operation.Should().Be("get-book-info");
+            error.EntityId.Should().Be(workId);
+            client.Verify(service => service.Post<JObject>(It.IsAny<HttpRequest>()), Times.Once());
+            client.VerifyNoOtherCalls();
+        }
+
         [Test]
         public void should_not_report_an_untitled_exact_search_fallback_as_missing()
         {
