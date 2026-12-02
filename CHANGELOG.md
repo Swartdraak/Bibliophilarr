@@ -7,6 +7,12 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Let an explicitly selected author pair reconcile after an incomplete
+  Open Library bibliography when two distinct works independently verify
+  both provider identities.
+
 ## [2.0.1]
 
 ### Fixed
