@@ -190,7 +190,8 @@ retention settings. Use the published release for archived customer packages.
 Each package run builds the static WebUI once on Linux. Native package jobs
 verify the shared UI against the same source commit and checksums before
 assembling their platform archives. The intermediate UI artifact expires
-after one day.
+after one day. If it has expired, rerun the full package workflow so the
+shared WebUI build runs before its native package jobs.
 
 ## GitHub usage
 

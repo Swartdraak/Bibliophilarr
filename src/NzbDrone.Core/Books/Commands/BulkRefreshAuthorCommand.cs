@@ -16,6 +16,7 @@ namespace NzbDrone.Core.Books.Commands
         }
 
         public List<int> AuthorIds { get; set; }
+        public bool AllAuthors { get; set; }
         public bool AreNewAuthors { get; set; }
 
         public override bool SendUpdatesToClient => true;
