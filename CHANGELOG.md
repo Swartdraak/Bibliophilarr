@@ -7,6 +7,11 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Report approved and rejected files separately from candidate identification
+  in import decision logs, including failures to read metadata.
+
 ## [2.0.1]
 
 ### Fixed

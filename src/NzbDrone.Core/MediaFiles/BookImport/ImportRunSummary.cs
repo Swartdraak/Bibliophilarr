@@ -16,7 +16,7 @@ namespace NzbDrone.Core.MediaFiles.BookImport
         public int PerfectMatches { get; set; }
         public int GoodMatches { get; set; }
         public int PoorMatches { get; set; }
-        public int Imported { get; set; }
+        public int Approved { get; set; }
         public int Rejected { get; set; }
         public int Errors
         {
@@ -34,7 +34,7 @@ namespace NzbDrone.Core.MediaFiles.BookImport
             ? FilesScanned / (TotalMs / 60000.0)
             : 0;
 
-        public double MatchRate => ReleasesGrouped > 0
+        public double CandidateRate => ReleasesGrouped > 0
             ? (double)ReleasesIdentified / ReleasesGrouped
             : 0;
     }
@@ -106,9 +106,10 @@ namespace NzbDrone.Core.MediaFiles.BookImport
                 "releases={ReleasesGrouped}, " +
                 "identified={ReleasesIdentified} (perfect={PerfectMatches}, good={GoodMatches}, poor={PoorMatches}, unmatched={ReleasesUnmatched}), " +
                 "remote_searches={RemoteSearchesRequired}, " +
+                "files_approved={Approved}, files_rejected={Rejected}, identification_errors={Errors}, " +
                 "timing: tag_read={TagReadMs}ms, grouping={GroupingMs}ms, identification={IdentificationMs}ms, total={TotalMs}ms, " +
                 "throughput={ThroughputPerMinute:F1} files/min, " +
-                "match_rate={MatchRate:P1}",
+                "candidate_rate={CandidateRate:P1}",
                 summary.FilesScanned,
                 summary.FilesFiltered,
                 summary.ReleasesGrouped,
@@ -118,12 +119,15 @@ namespace NzbDrone.Core.MediaFiles.BookImport
                 summary.PoorMatches,
                 summary.ReleasesUnmatched,
                 summary.RemoteSearchesRequired,
+                summary.Approved,
+                summary.Rejected,
+                summary.Errors,
                 summary.TagReadMs,
                 summary.GroupingMs,
                 summary.IdentificationMs,
                 summary.TotalMs,
                 summary.ThroughputPerMinute,
-                summary.MatchRate);
+                summary.CandidateRate);
         }
     }
 }

@@ -311,6 +311,8 @@ namespace NzbDrone.Core.Test.MediaFiles.BookImport
             held.Item.Size.Should().Be("fixture bytes".Length);
             held.Rejections.Should().ContainSingle().Which.HoldReason.Should().Be(LibraryImportHoldReason.ReadError);
             decisions.Single(decision => decision.Item.Path == readable).Approved.Should().BeTrue();
+            Mocker.GetMock<IImportRunTracker>().Verify(tracker => tracker.LogSummary(
+                It.Is<ImportRunSummary>(summary => summary.Approved == 1 && summary.Rejected == 1), It.IsAny<Logger>()), Times.Once());
 
             var downloaded = new ImportDecisionMakerConfig { NewDownload = true };
             var decideDownload = () => Subject.GetImportDecisions(_fileInfos, null, null, downloaded);
