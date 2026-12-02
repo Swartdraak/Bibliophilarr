@@ -273,6 +273,11 @@ namespace NzbDrone.Core.History
 
         public void Handle(BookFileDeletedEvent message)
         {
+            if (message?.BookFile == null || message.Reason == DeleteMediaFileReason.RootFolderRemoved)
+            {
+                return;
+            }
+
             if (message.Reason == DeleteMediaFileReason.NoLinkedEpisodes)
             {
                 _logger.Debug("Removing book file from DB as part of cleanup routine, not creating history event.");
@@ -284,14 +289,23 @@ namespace NzbDrone.Core.History
                 return;
             }
 
+            var file = message.BookFile;
+            var author = file.Author?.Value;
+            var edition = file.Edition?.Value;
+            if (author == null || edition == null)
+            {
+                _logger.Debug("Skipping file deletion history for record {0} because its author or edition is no longer available.", file.Id);
+                return;
+            }
+
             var history = new EntityHistory
             {
                 EventType = EntityHistoryEventType.BookFileDeleted,
                 Date = DateTime.UtcNow,
-                Quality = message.BookFile.Quality,
-                SourceTitle = message.BookFile.Path,
-                AuthorId = message.BookFile.Author.Value.Id,
-                BookId = message.BookFile.Edition.Value.BookId
+                Quality = file.Quality,
+                SourceTitle = file.Path,
+                AuthorId = author.Id,
+                BookId = edition.BookId
             };
 
             history.Data.Add("Reason", message.Reason.ToString());
