@@ -7,6 +7,11 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Show Stable, Staging and Development together in the update channel selector.
+  Keep the previous channel until the user saves a different selection.
+
 ## [2.0.1]
 
 ### Fixed
