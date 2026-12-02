@@ -6,6 +6,9 @@
 
 ## Current operational state
 
+- [v2.0.1](https://github.com/Swartdraak/Bibliophilarr/releases/tag/v2.0.1)
+  is the latest stable release. The post-release work and acceptance criteria
+  are in the [release plan after v2.0.1](ROADMAP.md#release-plan-after-v201).
 - Protected promotion lanes are active: `develop`, `staging`, `main`.
 - Current release channels remain GitHub Releases, GHCR Docker image, and npm launcher.
 - `develop` is the integration lane, `staging` is release-candidate validation, and `main` is production/stable.

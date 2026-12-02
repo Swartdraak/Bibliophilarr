@@ -7,6 +7,15 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Remove the inactive Donate link from the WebUI header and repository funding settings.
+- Keep the previous library scan decision visible when opening a held file in
+  Manual Import.
+- Keep media and sidecar files when unregistering a library root and handle
+  missing directories and catalogue records without reset cleanup errors.
+- Prevent stored login passwords from marking General Settings as changed.
+
 ### Added
 
 - Show release notes and recorded installation dates in System > Updates
