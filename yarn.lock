@@ -4745,10 +4745,10 @@ filemanager-webpack-plugin@10.0.1:
     normalize-path "^3.0.0"
     schema-utils "^4.3.3"
 
-filesize@11.0.29:
-  version "11.0.29"
-  resolved "https://registry.yarnpkg.com/filesize/-/filesize-11.0.29.tgz#29aea3e00c12ed90cf295b0286aa5dc40a08235a"
-  integrity sha512-+Mkmp8keoklLzAnvP/RQGDUEWEpjGmhvm4d4U739C1ZnkqxqoSqdLHnjv9/4QX6lltKSRk6qzQI7+94JVDtuCA==
+filesize@11.0.35:
+  version "11.0.35"
+  resolved "https://registry.yarnpkg.com/filesize/-/filesize-11.0.35.tgz#68fb9e1a6e143d1eec20fa116118b14a6ee2333a"
+  integrity sha512-nYIrQN/m4a0VYYoUeENvFf8mCDaB9PNbKETinw4DRdBcX5yB2nY3YtFz9iMfg/YDQWyYPOn/THVtsqLN/IH0Ag==
 
 fill-range@^7.1.1:
   version "7.1.1"
