@@ -1,6 +1,6 @@
 # Bibliophilarr Roadmap
 
-**Last updated**: November 30, 2026
+**Last updated**: December 2, 2026
 
 This roadmap reflects the repository's actual delivery posture. Bibliophilarr is no longer in a planning-only state. The project is operating in Phase 5 consolidation with Phase 6 hardening active, while provider migration work continues incrementally on the active delivery lanes.
 
@@ -18,6 +18,115 @@ This roadmap reflects the repository's actual delivery posture. Bibliophilarr is
   dual-format libraries, metadata, browser workflows, persistence, and
   upgrade and rollback. Lower-priority improvements can ship in later updates.
   [Release readiness](https://github.com/Swartdraak/Bibliophilarr/issues/484)
+
+## Release plan after v2.0.1
+
+The next coordinated release should restore trust in catalogue identity and
+import decisions, then make updates and recovery usable from an installed
+system. Target a compatible minor release if the delivered features qualify
+under SemVer. Set the version after reviewing the actual compatibility changes.
+The live [issue queue](https://github.com/Swartdraak/Bibliophilarr/issues) and
+[PR queue](https://github.com/Swartdraak/Bibliophilarr/pulls) track implementation.
+The December 2 baseline was 38 open issues and 14 open PRs.
+
+### Correct catalogue identity and recover metadata
+
+- [ ] Preserve stable Bibliophilarr author, work and series IDs and resolve legacy
+  provider links to the same local records (#486). Verify relationships and old
+  URLs after refresh, restart and upgrade from v2.0.1.
+- [ ] Reconcile corroborated author variants, translated work titles and provider
+  aliases (#484, #731, #733). Preserve editions, credits, series membership,
+  monitoring, history and file links across migration and repeated refresh.
+  Confirm same-name authors and distinct works stay separate when their
+  identities conflict. Inspect candidate groups before changing ownership.
+- [ ] Complete author bibliographies with paging and provider failover (#455,
+  #732, #330). Retain good stored data during partial responses. Verify Add New
+  surfaces each distinct author, series and book once with the best verified
+  metadata and artwork, and names result controls for assistive technology
+  (#730, #757).
+- [ ] Audit missing portraits, biographies, covers, descriptions and series
+  relationships (#207). Repair provenance, recovery and image delivery gaps.
+  Account for each remaining gap as unavailable upstream, deferred, or a
+  confirmed application defect. Keep application defects in release scope.
+
+### Make import decisions safe and explainable
+
+- [ ] Reconcile legacy and current failures in manual and automatic import
+  (#206, #275, #295, #340, #818). Trace each held path from scan decision to
+  Manual Import and retry. Retain the original reason alongside current
+  blockers and show candidate-specific evidence and the next safe action.
+- [ ] Reproduce numbered work, explicit ASIN, conflicting title, same-work
+  edition tie and cross-format defaults cases (#747, #749, #756, #762).
+  Fix demonstrated false holds and false matches. Track ebook and audiobook
+  separately on their shared work and compare against ground truth.
+- [ ] Reproduce catalogue reset cleanup with missing directories and removed
+  records (#820). Verify expected cleanup completes, actual failures remain
+  diagnosable, and media bytes, notifications and history follow deletion
+  preferences. Verify shutdown cancels queued download monitors (#784).
+
+### Restore settings, release history and supported upgrades
+
+- [ ] Remove the inactive Donate destination (#815) and verify desktop and
+  mobile navigation. Reproduce the General settings navigation problem using
+  a saved browser login (#816). Verify clean exit, save without credential
+  changes, deliberate credential change and genuine unsaved-change warnings.
+- [ ] Provide per-version changelogs, dates and installed/latest indicators
+  (#817). Show useful installed history when remote checks are off or
+  unavailable. Label Stable (`main`), Staging (`staging`) and Development
+  (`develop`) and accurately report available builds (#819). Migrate old
+  branch values without switching a user's intended update lane.
+- [ ] Validate supported update and restart actions and external package
+  guidance (#341). Verify asset checksums, preserve data and settings, handle
+  failed or interrupted updates and rehearse rollback. Review the local
+  release-history and supervised-restart commits before reusing them.
+
+### Reconcile older findings and review the PR queue
+
+- [ ] Retest historical security/API and startup reports at current head (#287,
+  #276, #364, #342, #347). Close with current evidence when already fixed.
+  Repair reproducible defects before promotion. Check open CodeQL, Dependabot
+  and secret-scanning findings again on the release candidate.
+- [ ] Resolve or reproduce the fixture and harness reports (#428, #752).
+  Make browser and fresh-profile/install/restart workflows repeatable,
+  including recovery profile and key continuity (#368, #337, #743).
+- [ ] Reconcile the conflicting CI efficiency draft (#809 / #808) and measure
+  avoided jobs and macOS runner minutes while retaining all required checks.
+  Keep the verified npm publish path available while validating the draft
+  Trusted Publishing migration (#805 / #804). Land that switch only after
+  the publisher and protected workflow can prove the new path.
+- [ ] Review all open dependency PRs. Check the runtime SQL/Pkcs and logging
+  changes first (#798, #803). Evaluate Actions changes (#791, #792), then
+  review the frontend and test/tooling set (#793–#797, #799–#801). Resolve
+  overlapping lockfile updates in order. Defer unrelated majors or upgrades
+  with compatibility risk, and record the disposition on each PR.
+
+### Candidate acceptance and release
+
+- [ ] Compare a fresh database and a representative inherited v2.0.1 profile
+  on one exact candidate. In a disposable environment, configure Hardcover,
+  Open Library, Google Books and Inventaire through the WebUI. Scan both full
+  TrueNAS libraries together with read-only media and no preseeded catalogue.
+  Record real provider use, exercise failover and run a follow-up scan and
+  restart. The previous 533-file corpus is a comparison point.
+- [ ] Account for every file and review the previously held cases using known
+  titles and editions. Explain every remaining hold with an actionable
+  reason. Verify no known wrong-work or wrong-format assignments, unintended
+  data loss, or confirmed duplicate identities in the acceptance inventory.
+  Audit bibliography completeness and verify actual decoded artwork on
+  author, book, search and series screens.
+- [ ] Run independent signed API and hands-on WebUI checks on the same build.
+  Exercise fresh account creation and login, provider setup, roots and scans,
+  search and add, monitoring, manual import and retry, download integration
+  including qBittorrent, General, Updates, logs and restart. Verify fresh and
+  inherited install, update and rollback on supported distributions and
+  capture exact commit and package evidence.
+- [ ] Update each issue, PR, milestone or linked Project entry with evidence
+  and disposition. Keep user docs, wiki, CI and statuses current and
+  document release changes and upgrade instructions in the changelog. Run
+  checks on `develop`, promote through the protected `staging` PR, rehearse
+  native and container packages on the frozen staging candidate, and seek
+  approval for the `main` promotion and tagged stable publication.
+  [Branch policy](BRANCHING.md) · [Changelog](CHANGELOG.md)
 
 ## Delivery lanes
 
