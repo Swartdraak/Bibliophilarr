@@ -367,7 +367,7 @@ class InteractiveImportModalContent extends Component {
         <ModalBody scrollDirection={scrollDirections.BOTH}>
           {
             previousHold &&
-              <Alert kind={kinds.INFO}>
+              <Alert kind={kinds.INFO} className={styles.previousHold}>
                 <strong>{translate('PreviousLibraryScanDecision')}</strong>
                 <div>{previousHold.path}</div>
                 <div>{previousHold.reason}</div>
