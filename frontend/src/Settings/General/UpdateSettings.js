@@ -37,7 +37,7 @@ function UpdateSettings(props) {
   const displayedBranch = branch.value === 'master' ? 'main' : branch.value;
   const branchOptions = Object.entries(branchLabels)
     .map(([key, label]) => ({ key, value: translate(label) }));
-  if (displayedBranch && !Object.hasOwn(branchLabels, displayedBranch)) {
+  if (displayedBranch && !branchOptions.some((option) => option.key === displayedBranch)) {
     branchOptions.push({
       key: displayedBranch,
       value: translate('UpdateChannelLegacy', { branch: displayedBranch }),
