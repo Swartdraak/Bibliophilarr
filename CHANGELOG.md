@@ -7,6 +7,11 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep media and sidecar files when unregistering a library root and handle
+  missing directories and catalogue records without reset cleanup errors.
+
 ## [2.0.1]
 
 ### Fixed
