@@ -23,6 +23,7 @@ process.
 - Report approved and rejected files separately from candidate identification
   in import decision logs, including failures to read metadata. Keep
   candidate and provider counts specific to each concurrent import.
+- Cancel pending download monitoring callbacks when the app shuts down.
 
 ### Added
 
