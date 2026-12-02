@@ -96,7 +96,7 @@ namespace NzbDrone.Core.Books
             }
 
             var matches = candidates.Where(candidate => soleCandidate
-                ? SharesVerifiedBibliographyOnAdd(incoming, bibliography, candidate.Author, candidate.Bibliography)
+                ? SharesVerifiedBibliographyWithOpenLibraryRecovery(incoming, bibliography, candidate.Author, candidate.Bibliography, allowStoredIncumbentWorks: true)
                 : SharesVerifiedBibliography(incoming, bibliography, candidate.Author, candidate.Bibliography ?? LoadBibliography(candidate.Author)))
                 .Take(2).ToList();
             if (matches.Count > 1)
@@ -186,7 +186,7 @@ namespace NzbDrone.Core.Books
             var left = GetAuthority(first);
             var right = GetAuthority(second);
             return left != null && right != null && left.Provider != right.Provider &&
-                   SharesVerifiedBibliography(first, LoadBibliography(first), second, LoadBibliography(second));
+                   SharesVerifiedBibliographyWithOpenLibraryRecovery(first, null, second, null, allowStoredIncumbentWorks: false);
         }
 
         public CanonicalizationSummary CanonicalizeDuplicates(bool dryRun, double minConfidence, int maxMerges)
@@ -262,10 +262,11 @@ namespace NzbDrone.Core.Books
             return actual?.Provider == expected.Provider && actual.ProviderId == expected.ProviderId ? remote.Books?.Value : null;
         }
 
-        private bool SharesVerifiedBibliographyOnAdd(Author incoming,
+        private bool SharesVerifiedBibliographyWithOpenLibraryRecovery(Author incoming,
             IReadOnlyList<Book> incomingBooks,
             Author incumbent,
-            IReadOnlyList<Book> incumbentBooks)
+            IReadOnlyList<Book> incumbentBooks,
+            bool allowStoredIncumbentWorks)
         {
             var incomingIsOpenLibrary = GetAuthority(incoming)?.Provider == "OpenLibrary";
             var openLibrary = incomingIsOpenLibrary ? incoming : incumbent;
@@ -285,7 +286,8 @@ namespace NzbDrone.Core.Books
                 ex.EntityId == $"openlibrary:author:{openLibraryAuthority.ProviderId}")
             {
                 var hardcoverBooks = incomingIsOpenLibrary ? incumbentBooks : incomingBooks;
-                if (VerifyWorksWithoutOpenLibraryBibliography(hardcover, hardcoverBooks, openLibrary, incomingIsOpenLibrary && incumbent.Id > 0))
+                var canUseStoredWorks = allowStoredIncumbentWorks && incomingIsOpenLibrary && incumbent.Id > 0;
+                if (VerifyWorksWithoutOpenLibraryBibliography(hardcover, hardcoverBooks, openLibrary, canUseStoredWorks))
                 {
                     return true;
                 }

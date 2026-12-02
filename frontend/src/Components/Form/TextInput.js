@@ -127,6 +127,7 @@ class TextInput extends Component {
       type,
       readOnly,
       autoFocus,
+      autoComplete,
       placeholder,
       name,
       inputId,
@@ -148,6 +149,7 @@ class TextInput extends Component {
         type={type}
         readOnly={readOnly}
         autoFocus={autoFocus}
+        autoComplete={autoComplete}
         placeholder={placeholder}
         className={classNames(
           className,
@@ -180,6 +182,7 @@ TextInput.propTypes = {
   type: PropTypes.string.isRequired,
   readOnly: PropTypes.bool,
   autoFocus: PropTypes.bool,
+  autoComplete: PropTypes.string,
   placeholder: PropTypes.string,
   name: PropTypes.string.isRequired,
   inputId: PropTypes.string,
