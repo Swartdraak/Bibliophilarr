@@ -7,6 +7,8 @@ process.
 
 ## [Unreleased]
 
+## [2.0.1]
+
 ### Fixed
 
 - Authors > Update All now refreshes metadata for the full library and reports
