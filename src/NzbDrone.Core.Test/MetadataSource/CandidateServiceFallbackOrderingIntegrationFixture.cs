@@ -9,6 +9,7 @@ using NzbDrone.Common.Cache;
 using NzbDrone.Common.Http;
 using NzbDrone.Core.Books;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.MediaFiles.BookImport;
 using NzbDrone.Core.MediaFiles.BookImport.Identification;
 using NzbDrone.Core.MetadataSource;
@@ -193,13 +194,25 @@ namespace NzbDrone.Core.Test.MetadataSource
         [TestCase(".m4b", "weak-work-alias", false)]
         [TestCase(".m4b", "conflicting-provider-title", false)]
         [TestCase(".m4b", "conflicting-filename", false)]
+        [TestCase(".m4b", "same-subtitle-with-different-delimiter", true)]
+        [TestCase(".m4b", "same-title-with-numbered-part", true)]
+        [TestCase(".m4b", "conflicting-numbered-part", false)]
+        [TestCase(".m4b", "conflicting-delimited-numbered-part", false)]
+        [TestCase(".m4b", "conflicting-numbered-volume", false)]
         [TestCase(".m4b", "missing-contributor", false)]
         [TestCase(".m4b", "provider-disabled", false)]
         [TestCase(".m4b", "forced-other-work", false)]
         public void should_only_admit_inventaire_work_summary_for_a_verified_existing_library_work(string extension, string scenario, bool accepted)
         {
             const string authorName = "Mira Fixture";
-            const string title = "Observatory Archive";
+            var title = scenario switch
+            {
+                "same-subtitle-with-different-delimiter" => "Observatory Archive – First Light",
+                "same-title-with-numbered-part" or "conflicting-numbered-part" => "Observatory Archive Part 3",
+                "conflicting-delimited-numbered-part" => "Observatory Archive - Part 3",
+                "conflicting-numbered-volume" => "Observatory Archive - Book 3",
+                _ => "Observatory Archive"
+            };
             const string sourceWorkId = "wd:Q912001";
             const string source = "inventaire:work:" + sourceWorkId;
             const string legacyEditionId = "inventaire:edition:" + sourceWorkId;
@@ -268,7 +281,15 @@ namespace NzbDrone.Core.Test.MetadataSource
                     return new HttpResponse<InventaireSearchResponse>(response);
                 });
 
-            var filenameTitle = scenario == "conflicting-filename" ? "Different Work" : title;
+            var filenameTitle = scenario switch
+            {
+                "conflicting-filename" => "Different Work",
+                "same-subtitle-with-different-delimiter" => "Observatory Archive - First Light",
+                "conflicting-numbered-part" => "Observatory Archive Part 4",
+                "conflicting-delimited-numbered-part" => "Observatory Archive - Part 4",
+                "conflicting-numbered-volume" => "Observatory Archive - Book 4",
+                _ => title
+            };
             var release = new LocalEdition(new List<LocalBook>
             {
                 new LocalBook
@@ -289,7 +310,16 @@ namespace NzbDrone.Core.Test.MetadataSource
                 : null;
             var candidates = Subject.GetRemoteCandidates(release, overrides, forLibraryScan: true).ToList();
 
-            if (scenario is "conflicting-filename" or "provider-disabled" or "forced-other-work")
+            if (scenario is "conflicting-filename" or "conflicting-numbered-part" or
+                "conflicting-delimited-numbered-part" or "conflicting-numbered-volume")
+            {
+                release.IdentificationHoldReason.Should().Be(LibraryImportHoldReason.ConflictingIdentity);
+                captured.Should().BeEmpty();
+                candidates.Should().BeEmpty();
+                return;
+            }
+
+            if (scenario is "provider-disabled" or "forced-other-work")
             {
                 captured.Should().BeEmpty();
                 candidates.Should().BeEmpty();
