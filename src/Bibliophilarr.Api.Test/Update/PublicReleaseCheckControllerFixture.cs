@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Bibliophilarr.Api.V1.Update;
@@ -24,6 +25,33 @@ namespace NzbDrone.Api.Test.Update
             var controller = new UpdateController(recent.Object, Mock.Of<IUpdateHistoryService>(), publicDiscovery.Object);
 
             controller.GetRecentUpdates().Should().BeEmpty();
+            publicDiscovery.VerifyNoOtherCalls();
+        }
+
+        [Test]
+        public void bundled_release_notes_are_available_without_a_remote_request()
+        {
+            var recent = new Mock<IRecentUpdateProvider>(MockBehavior.Strict);
+            var publicDiscovery = new Mock<IPublicReleaseDiscovery>(MockBehavior.Strict);
+            var history = new Mock<IUpdateHistoryService>();
+            var installedOn = new DateTime(2026, 12, 2, 4, 0, 0, DateTimeKind.Utc);
+            history.Setup(service => service.InstalledSince(DateTime.UnixEpoch))
+                .Returns(new List<NzbDrone.Core.Update.History.UpdateHistory>
+                {
+                    new () { Version = new Version(2, 0, 1, 0), Date = installedOn }
+                });
+            var controller = new UpdateController(recent.Object, history.Object, publicDiscovery.Object);
+
+            var releases = controller.GetBundledReleaseHistory();
+
+            var version201 = releases.Single(release => release.Version == "2.0.1");
+            version201.PublishedOn.Should().Be(new DateOnly(2026, 12, 2));
+            version201.InstalledOn.Should().Be(installedOn);
+            version201.Sections.Single(section => section.Title == "Fixed").Entries.Should().Contain(
+                entry => entry.Contains("qBittorrent 5.2"));
+            releases.Should().NotContain(release => release.Version == "Unreleased" || release.Version.Contains("-dev"));
+            releases.First(release => release.PublishedOn.HasValue).Version.Should().Be("2.0.1");
+            recent.VerifyNoOtherCalls();
             publicDiscovery.VerifyNoOtherCalls();
         }
 

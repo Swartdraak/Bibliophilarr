@@ -18,6 +18,7 @@ import { UpdateMechanism } from 'typings/Settings/General';
 import formatDate from 'Utilities/Date/formatDate';
 import formatDateTime from 'Utilities/Date/formatDateTime';
 import translate from 'Utilities/String/translate';
+import BundledReleaseHistory from './BundledReleaseHistory';
 import PublicReleaseCheck from './PublicReleaseCheck';
 import UpdateChanges from './UpdateChanges';
 import styles from './Updates.css';
@@ -99,6 +100,8 @@ function Updates() {
           enabled={publicReleaseDiscovery === true}
           installedVersion={currentVersion}
         />
+
+        <BundledReleaseHistory dateFormat={shortDateFormat} />
 
         {noUpdates && updatesEnabled !== false ? (
           <Alert kind={kinds.INFO}>{translate('NoUpdatesAreAvailable')}</Alert>
