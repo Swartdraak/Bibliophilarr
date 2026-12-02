@@ -204,6 +204,48 @@ namespace NzbDrone.Core.Test.MusicTests
             Mocker.GetMock<IMapCoversToLocal>().Verify(service => service.EnsureBookCovers(stored), Times.Once);
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void should_pass_only_agreeing_series_descriptions_from_the_exact_work_lookup(bool conflictingDescriptions, bool differentAuthor)
+        {
+            const string seriesId = "hardcover:series:789";
+            var metadata = _book.AuthorMetadata.Value;
+            metadata.ForeignAuthorId = "hardcover:author:123";
+            var author = new Author { Id = 1, Metadata = metadata };
+            _book.Author = author;
+            _book.ForeignBookId = "hardcover:work:7";
+            var remote = new Book
+            {
+                ForeignBookId = _book.ForeignBookId,
+                Title = _book.Title,
+                Editions = new List<Edition>(),
+                SeriesLinks = new List<SeriesBookLink>
+                {
+                    new SeriesBookLink { Series = new Series { ForeignSeriesId = seriesId, Description = "Existing series description" } },
+                    new SeriesBookLink { Series = new Series { ForeignSeriesId = seriesId, Description = conflictingDescriptions ? "A different description" : " Existing series description " } }
+                }
+            };
+            var providers = Mocker.GetMock<IMetadataProviderOrchestrator>();
+            var remoteMetadata = differentAuthor
+                ? new AuthorMetadata { ForeignAuthorId = "hardcover:author:124", Name = "Other author" }
+                : metadata;
+            providers.Setup(service => service.GetBookInfo(_book.ForeignBookId))
+                .Returns(Tuple.Create(remoteMetadata.ForeignAuthorId, remote, new List<AuthorMetadata> { remoteMetadata }));
+            Mocker.GetMock<IAuthorService>().Setup(service => service.FindById(metadata.ForeignAuthorId)).Returns(author);
+            Mocker.GetMock<IBookService>().Setup(service => service.FindById(_book.ForeignBookId)).Returns(_book);
+            Mocker.GetMock<IEditionService>().Setup(service => service.GetEditionsForRefresh(_book.Id, It.IsAny<List<string>>())).Returns(new List<Edition>());
+
+            Subject.RefreshBookInfo(_book);
+
+            Mocker.GetMock<IRefreshSeriesService>().Verify(service => service.FillMissingHardcoverDescriptions(
+                author,
+                It.Is<IReadOnlyDictionary<string, string>>(descriptions => descriptions.Count == 1 && descriptions[seriesId] == "Existing series description"),
+                _book), conflictingDescriptions || differentAuthor ? Times.Never() : Times.Once());
+            providers.Verify(service => service.GetBookInfo(_book.ForeignBookId), Times.Once());
+            providers.VerifyNoOtherCalls();
+        }
+
         [Test]
         public void should_continue_a_bulk_book_refresh_when_one_provider_lookup_is_incomplete()
         {
@@ -444,6 +486,7 @@ namespace NzbDrone.Core.Test.MusicTests
                 Mocker.GetMock<IAuthorMetadataService>().Object,
                 Mocker.GetMock<IMetadataProviderOrchestrator>().Object,
                 Mocker.GetMock<IRefreshEditionService>().Object,
+                Mocker.GetMock<IRefreshSeriesService>().Object,
                 Mocker.GetMock<IMediaFileService>().Object,
                 Mocker.GetMock<IHistoryService>().Object,
                 Mocker.GetMock<IEventAggregator>().Object,
