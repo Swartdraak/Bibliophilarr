@@ -15,8 +15,9 @@ library automation, with support for open metadata providers.
 ## Current status
 
 The repository is operating in Phase 5 consolidation with Phase 6 hardening
-active. The v1.1.0 release is published and available via GitHub Releases,
-Docker (GHCR), and npm. Metadata delivery uses Hardcover as the primary
+active. The stable version and native downloads are listed on the
+[releases page](https://github.com/Swartdraak/Bibliophilarr/releases/latest).
+Container images and the npm launcher are also available. Metadata delivery uses Hardcover as the primary
 provider, Open Library as secondary coverage, and config-driven fallback,
 telemetry, diagnostics, and rollout controls.
 
@@ -134,6 +135,33 @@ bibliophilarr
 Bibliophilarr defaults to the `main` branch for stable releases. Updates are
 published when new versions are tagged and released. Docker users update by
 pulling new images (`docker pull ghcr.io/swartdraak/bibliophilarr:latest`).
+
+### Upgrade an existing installation
+
+If you are on v1.1.0, download the new package manually from GitHub Releases.
+The Updates screen in v1.1.0 cannot install v2.0.0 directly. For native v2.0.0
+packages, download `release-manifest.json` from the same GitHub release.
+Install the listed .NET and ASP.NET Core runtimes for your architecture
+before starting the new app.
+[Release manifest guide](docs/operations/RELEASE_MANIFEST.md)
+
+1. Stop Bibliophilarr and keep a backup from the installed version. For SQLite,
+   back up the entire application data directory while the app is stopped. For
+   PostgreSQL, keep a matching database backup and application data backup.
+2. Download the package for your operating system and architecture from the
+   release page. Verify it against the published `SHA256SUMS.txt`. Extract a
+   portable archive into a separate application directory so you can keep the
+   previous executable for rollback.
+3. Start the new executable with the same application data directory or mount
+   and the same service account. If you use a custom data path, carry over the
+   existing `/data` argument. For Docker, keep the existing configuration
+   volume and media mounts when recreating the container with the new image.
+4. Sign in and check Settings, both library formats, and System Events before
+   removing the previous executable or image.
+
+To roll back, stop the new process and restore the matching pre-upgrade data
+backup before starting the old version. Database migrations and password
+upgrades can make an upgraded profile incompatible with the older executable.
 
 The update branch can be changed in Settings > General > Updates > Branch.
 Available options: `main` (stable), `master` (alias for main), `develop`, and

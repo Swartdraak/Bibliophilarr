@@ -72,8 +72,9 @@ namespace NzbDrone.Host.Test
                         return Post(client, "author", settings, HttpStatusCode.Created, token);
                     }
 
-                    const string removedSource = "hardcover:author:741101";
-                    const string retainedSource = "hardcover:author:741102";
+                    // This host has no provider and is exercising local author deletion.
+                    const string removedSource = "local:author:removed-fixture";
+                    const string retainedSource = "local:author:retained-fixture";
                     var commands = host.Services.GetRequiredService<ICommandRepository>();
                     var previousCommands = commands.All().ToList();
                     var removedAuthor = await AddAuthor(removedSource, "Removed Fixture Author");

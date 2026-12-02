@@ -64,7 +64,7 @@ namespace NzbDrone.Host.Test
                 int bookId;
                 var unrelatedAuthorId = 0;
                 List<(int FileId, int EditionId, string Path, string Digest)> imported;
-                using (var host = BuildHost(appData, includeAudioEdition: true))
+                using (var host = BuildHost(appData, offeredAudiobook: () => AudioForeignEditionId, emptyAuthorBibliography: true))
                 {
                     await host.StartAsync(token);
                     try
@@ -173,7 +173,7 @@ namespace NzbDrone.Host.Test
                             var unrelatedSettings = new
                             {
                                 authorName = "Unrelated Keep Files Fixture",
-                                foreignAuthorId = "hardcover:author:789401",
+                                foreignAuthorId = "local:author:unrelated-keep-files-fixture",
                                 rootFolderPath = library,
                                 qualityProfileId = ebookProfile,
                                 metadataProfileId = metadataProfile,

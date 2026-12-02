@@ -1,6 +1,6 @@
 # Bibliophilarr Roadmap
 
-**Last updated**: November 23, 2026
+**Last updated**: November 30, 2026
 
 This roadmap reflects the repository's actual delivery posture. Bibliophilarr is no longer in a planning-only state. The project is operating in Phase 5 consolidation with Phase 6 hardening active, while provider migration work continues incrementally on the active delivery lanes.
 
@@ -9,13 +9,14 @@ This roadmap reflects the repository's actual delivery posture. Bibliophilarr is
 - Current phase: Phase 5 consolidation with Phase 6 hardening active.
 - Active delivery lanes: `develop` and `staging`.
 - Default branch posture: `main` is the default branch, release-entry branch, and the source for tagged releases.
-- Published stable version is v1.1.0. The planned v2.0.0 moves native installs
+- The [stable release page](https://github.com/Swartdraak/Bibliophilarr/releases/latest)
+  identifies the published version. The v2.0.0 milestone moves native installs
   to .NET 10 and includes database migrations.
   [Project status](PROJECT_STATUS.md#release-and-ci-posture)
 - Actions token posture: branch-policy and readiness workflows remain report-only when GitHub Actions integration tokens cannot read admin or Dependabot APIs.
-- Release promotion requires the maintainer to lift the hold after fresh
-  acceptance across installation, the full dual-format libraries, metadata,
-  browser workflows, persistence, and upgrade and rollback.
+- Release promotion follows protected checks for installation, the full
+  dual-format libraries, metadata, browser workflows, persistence, and
+  upgrade and rollback. Lower-priority improvements can ship in later updates.
   [Release readiness](https://github.com/Swartdraak/Bibliophilarr/issues/484)
 
 ## Delivery lanes

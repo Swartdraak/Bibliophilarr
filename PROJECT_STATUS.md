@@ -1,6 +1,6 @@
 # Project status summary
 
-**Last verified**: 2026-11-25
+**Last verified**: 2026-11-26
 **Verification scope**: branch protection, issue and pull request state, native acceptance, and published release channels
 **Current phase**: Phase 5 consolidation with Phase 6 hardening
 
@@ -53,10 +53,13 @@ recovery issue is closed.
 
 ## Branch and promotion posture
 
-- The release remains on hold pending full-library validation and maintainer
-  approval. [Release readiness](https://github.com/Swartdraak/Bibliophilarr/issues/484)
-  and [catalogue identity](https://github.com/Swartdraak/Bibliophilarr/issues/486)
-  are open.
+- The v2.0.0 candidate completed the full TrueNAS acceptance run. The frozen
+  build tracked all 533 expected files, linked 54 ebooks and 377 audiobooks
+  to their expected formats, and retained both distinct formats on 18 works.
+  It recorded a reason for each of the 102 held files. Four genuine providers
+  succeeded and the signed restart preserved the catalogue. Follow the
+  [release readiness issue](https://github.com/Swartdraak/Bibliophilarr/issues/484)
+  and [catalogue PR](https://github.com/Swartdraak/Bibliophilarr/pull/485).
 - Full-library acceptance uses a newly created native app database. Configure
   every supported metadata provider, scan both complete read-only target
   libraries in the same profile, and verify independent ebook and audiobook
@@ -75,10 +78,17 @@ recovery issue is closed.
   audited catalogue identities. Bibliography, artwork, unresolved matches, and
   a separate fresh replay of the newer draft remain open.
   [Completed replay](https://github.com/Swartdraak/Bibliophilarr/issues/486#issuecomment-7127917686)
-- The closed `7dfd3367` replay accounted for all 533 source files. After the
-  matched-only follow-up, 54 of 75 ebooks and 405 of 458 audiobooks linked to
-  the expected format. Signed offline restart preserved the audited catalogue.
-  [Replay evidence](https://github.com/Swartdraak/Bibliophilarr/issues/486#issuecomment-7153619701)
+- The earlier closed fresh replay ran draft build `7dfd3367` with all
+  four metadata providers configured. Both full scans and the scheduled follow-up accounted
+  for all 533 files. The final state linked 54 of 75 ebooks and 405 of 458
+  audiobooks. Eighteen works have separate typed editions for both formats, and
+  74 files have recorded hold reasons. An independent signed offline restart
+  preserved file ownership and canonical identities. The browser verified an
+  author portrait, a member book cover and a representative series cover.
+  Of 421 works with a linked file, 242 had a stored synopsis and 360 had a
+  cover reference. Twelve of 726 series had a description. Provider
+  bibliography, remaining artwork and title gaps stay open.
+  [Closed replay evidence](https://github.com/Swartdraak/Bibliophilarr/issues/486#issuecomment-7153619701)
 - The 2026-11-25 fresh `f2fe9c81` replay tracked the same 533 paths and linked
   55 ebooks and 316 audiobooks. Twenty-one works had separately typed file
   and edition links. The remaining 162 files have recorded hold reasons.
@@ -97,6 +107,13 @@ recovery issue is closed.
   author refreshes and one bulk book refresh finished unsuccessfully, and no
   series was populated.
   [Replay evidence](https://github.com/Swartdraak/Bibliophilarr/issues/486#issuecomment-7164621758)
+- A subsequent read-only inventory confirmed the same 533 paths, sizes and
+  modification times. The catalogue draft has independently verified local
+  M4B, EPUB and supported AZW3 artwork, Open Library retry recovery, and
+  retention of existing series links after incomplete provider updates. The
+  latest candidate still needs a fresh real-provider replay. Author
+  bibliographies, series coverage, artwork and unresolved files remain release
+  gates. [Catalogue draft](https://github.com/Swartdraak/Bibliophilarr/pull/485)
 - An earlier browser review verified the legacy Terry Mancour URL, stable
   author and catalogue routes, separate EPUB and M4B file links, and rendered
   author, series, and book artwork. The sampled series lacked a description.
@@ -116,15 +133,17 @@ recovery issue is closed.
   missing cached artwork for 692 catalogue works and one author. Completing
   the deferred downloads and improving source coverage remain open.
   [Artwork audit](https://github.com/Swartdraak/Bibliophilarr/issues/207#issuecomment-7128247998)
-- After the release hold is lifted, promote `develop -> staging` through a
-  pull request. Validate installation, metadata, full-library matching, and
-  release evidence on the consolidated revision.
+- Promote `develop -> staging` through a pull request after develop validation.
+  Validate installation, metadata, full-library matching, and release evidence
+  on the consolidated revision.
 - `staging -> main` follows staging checks and upgrade and rollback verification.
 
 ## Release and CI posture
 
-- The latest stable release is [v1.1.0](https://github.com/Swartdraak/Bibliophilarr/releases/tag/v1.1.0).
-- The next planned stable release is [v2.0.0](https://github.com/Swartdraak/Bibliophilarr/milestone/4).
+- The [latest stable release page](https://github.com/Swartdraak/Bibliophilarr/releases/latest)
+  identifies the current published release and package requirements.
+- The [v2.0.0 milestone](https://github.com/Swartdraak/Bibliophilarr/milestone/4)
+  tracks the major release and follow-up issues.
   The major version reflects the move to .NET 10 for native installations and
   the new database migrations. Validate upgrade and rollback with matching
   backups before promotion.
