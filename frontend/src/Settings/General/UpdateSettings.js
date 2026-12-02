@@ -8,12 +8,11 @@ import { inputTypes, sizes } from 'Helpers/Props';
 import titleCase from 'Utilities/String/titleCase';
 import translate from 'Utilities/String/translate';
 
-const branchValues = [
-  'main',
-  'master',
-  'develop',
-  'nightly'
-];
+const branchLabels = {
+  main: 'UpdateChannelStable',
+  staging: 'UpdateChannelStaging',
+  develop: 'UpdateChannelDevelopment'
+};
 
 function UpdateSettings(props) {
   const {
@@ -35,6 +34,16 @@ function UpdateSettings(props) {
   }
 
   const usingExternalUpdateMechanism = packageUpdateMechanism !== 'builtIn';
+  const displayedBranch = branch.value === 'master' ? 'main' : branch.value;
+  const branchOptions = Object.entries(branchLabels)
+    .map(([key, label]) => ({ key, value: translate(label) }));
+  if (displayedBranch && !branchOptions.some((option) => option.key === displayedBranch)) {
+    branchOptions.push({
+      key: displayedBranch,
+      value: translate('UpdateChannelLegacy', { branch: displayedBranch }),
+      isDisabled: true
+    });
+  }
 
   const updateOptions = [];
 
@@ -55,17 +64,20 @@ function UpdateSettings(props) {
         advancedSettings={advancedSettings}
         isAdvanced={true}
       >
-        <FormLabel>{translate('Branch')}</FormLabel>
+        <FormLabel id="update-channel-label">{translate('UpdateChannel')}</FormLabel>
 
         <FormInputGroup
-          type={inputTypes.AUTO_COMPLETE}
+          type={inputTypes.SELECT}
           name="branch"
-          helpText={usingExternalUpdateMechanism ? translate('BranchUpdateMechanism') : translate('BranchUpdate')}
+          inputId="update-channel"
+          labelId="update-channel-label"
+          helpText={usingExternalUpdateMechanism ? translate('BranchUpdateMechanism') : translate('UpdateChannelHelpText')}
           helpLink="/system/wiki/system"
           {...branch}
-          values={branchValues}
+          value={displayedBranch}
+          values={branchOptions}
           onChange={onInputChange}
-          readOnly={usingExternalUpdateMechanism}
+          isDisabled={usingExternalUpdateMechanism}
         />
       </FormGroup>
 

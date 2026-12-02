@@ -15,6 +15,8 @@ process.
 - Keep media and sidecar files when unregistering a library root and handle
   missing directories and catalogue records without reset cleanup errors.
 - Prevent stored login passwords from marking General Settings as changed.
+- Show Stable, Staging and Development together in the update channel selector.
+  Keep the previous channel until the user saves a different selection.
 
 ### Added
 
