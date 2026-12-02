@@ -9,10 +9,23 @@ process.
 
 ### Fixed
 
+- Remove the inactive Donate link from the WebUI header and repository funding settings.
+- Keep the previous library scan decision visible when opening a held file in
+  Manual Import.
+- Keep media and sidecar files when unregistering a library root and handle
+  missing directories and catalogue records without reset cleanup errors.
+- Prevent stored login passwords from marking General Settings as changed.
 - Show Stable, Staging and Development together in the update channel selector.
   Keep the previous channel until the user saves a different selection.
 
+### Added
+
+- Show release notes and recorded installation dates in System > Updates
+  when public release discovery is disabled or unavailable.
+
 ## [2.0.1]
+
+<!-- Published: 2026-12-02 -->
 
 ### Fixed
 
@@ -27,6 +40,8 @@ process.
   it for the exact saved work and series membership.
 
 ## [2.0.0]
+
+<!-- Published: 2026-11-30 -->
 
 Native builds target .NET 10 and apply new catalogue and profile migrations.
 Before upgrading from v1.1.0, stop the app and keep a matching backup. Restore
@@ -702,6 +717,8 @@ that backup before starting the old version if you need to roll back.
 
 ## [1.1.0] - 2026-04-24
 
+<!-- Published: 2026-04-25 -->
+
 ### Fixed
 
 - Release-readiness hardening: upgraded `MailKit` to `4.16.0` (GHSA-9j88-vvj5-vhgr) so backend restore no longer fails on `NU1902` vulnerability-as-error checks.
@@ -962,6 +979,8 @@ that backup before starting the old version if you need to roll back.
 - Closed 8 Dependabot PRs for breaking major-version upgrades (dotnet/sdk 10.0, dotnet/aspnet 10.0, react-router-dom 6, FluentAssertions 8, FluentMigrator 8, stylelint 16, react-google-recaptcha 3) — tracked as dependency migration queue items DMQ-001 through DMQ-008 in ROADMAP.md with structured sequencing, prerequisites, and cross-references to RQ items in PROJECT_STATUS.md.
 
 ## [1.0.0] - 2026-04-05
+
+<!-- Published: 2026-04-05 -->
 
 ### Added
 

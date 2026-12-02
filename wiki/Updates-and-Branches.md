@@ -22,8 +22,13 @@ release approval. [Branch policy](../BRANCHING.md)
 ## Check for updates
 
 Open **System > Updates** to view the installed version and available update
-options. Some deployments use their configured services endpoint. Builds
-that support public release discovery also offer **Check for stable release**
+options. Builds with bundled release notes show the change history included
+with the application and any recorded installation dates. The newest release
+with a verified publication date is labeled **Latest known stable**. You can
+read these notes while offline or with public discovery disabled.
+
+Some deployments use their configured services endpoint. Builds that support
+public release discovery also offer **Check for stable release**
 when `Bibliophilarr__Update__PublicReleaseDiscovery=true`. This manual check
 compares the installed version to the official stable release and opens the
 release notes. It does not install the update.
