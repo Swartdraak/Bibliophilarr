@@ -635,7 +635,17 @@ namespace NzbDrone.Core.MediaFiles.BookImport.Identification
         internal static bool HasConflictingInventaireFilename(LocalBook file, string normalizedTitle)
         {
             var (author, filenameTitle) = ReadFilenameIdentity(file);
-            return author != null && !TitlesAgree(normalizedTitle, ImportDecisionMaker.NormalizeLibraryIdentity(filenameTitle));
+            if (author == null)
+            {
+                return false;
+            }
+
+            var taggedTitle = NormalizeSubtitleNotation(normalizedTitle);
+            var filenameIdentity = ImportDecisionMaker.NormalizeLibraryIdentity(filenameTitle);
+
+            // Compare complete titles before the fallback strips numbered track suffixes.
+            return taggedTitle != NormalizeSubtitleNotation(filenameIdentity) &&
+                !TitlesAgree(normalizedTitle, filenameIdentity);
         }
 
         private static bool AuthorNameMatches(string name, string normalizedAuthor)
