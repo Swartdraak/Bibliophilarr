@@ -323,7 +323,6 @@ namespace NzbDrone.Core.MediaFiles.BookImport
                     const string detail = "The audiobook's embedded track title and filename agree but its album names a different work. Select the intended work manually.";
                     _logger.Debug("Import hold ConflictingIdentity file={0} detail={1}", LogSanitizer.Sanitize(conflictingAudioFile.Path), detail);
                     decisions.Add(new ImportDecision<LocalBook>(conflictingAudioFile, new Rejection(detail, holdReason: LibraryImportHoldReason.ConflictingIdentity)));
-                    runSummary.Rejected++;
                     ReportReleaseProgress();
                     continue;
                 }
@@ -352,21 +351,11 @@ namespace NzbDrone.Core.MediaFiles.BookImport
                 {
                     if (releaseDecision.Approved)
                     {
-                        var trackDecision = GetDecision(localTrack, itemInfo.DownloadClientItem);
-                        decisions.AddIfNotNull(trackDecision);
-                        if (trackDecision?.Approved == true)
-                        {
-                            runSummary.Imported++;
-                        }
-                        else
-                        {
-                            runSummary.Rejected++;
-                        }
+                        decisions.AddIfNotNull(GetDecision(localTrack, itemInfo.DownloadClientItem));
                     }
                     else
                     {
                         decisions.Add(new ImportDecision<LocalBook>(localTrack, releaseDecision.Rejections.ToArray()));
-                        runSummary.Rejected++;
                     }
                 }
 
@@ -384,6 +373,8 @@ namespace NzbDrone.Core.MediaFiles.BookImport
 
             totalWatch.Stop();
             runSummary.TotalMs = totalWatch.ElapsedMilliseconds;
+            runSummary.Approved = decisions.Count(decision => decision.Approved);
+            runSummary.Rejected = decisions.Count - runSummary.Approved;
             _importRunTracker.LogSummary(runSummary, _logger);
 
             return decisions;
