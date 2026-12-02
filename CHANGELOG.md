@@ -14,6 +14,7 @@ process.
   Manual Import.
 - Keep media and sidecar files when unregistering a library root and handle
   missing directories and catalogue records without reset cleanup errors.
+- Prevent stored login passwords from marking General Settings as changed.
 
 ## [2.0.1]
 
