@@ -28,7 +28,7 @@ test('shows bundled release notes and local install history with one local reque
     {
       version: '2.0.0',
       publishedOn: '2026-11-30',
-      installedOn: '2026-11-30T12:00:00Z',
+      installedOn: '2026-11-28T12:00:00Z',
       sections: [{ title: 'Fixed', entries: ['Improved the first launch.'] }]
     }
   ]));
@@ -42,6 +42,7 @@ test('shows bundled release notes and local install history with one local reque
   expect(screen.getByText('Fixed torrent connections.')).toBeVisible();
   const previous = screen.getByText('2.0.0').closest('summary');
   expect(previous).toHaveTextContent('PreviouslyInstalled');
+  expect(previous.querySelector('time[datetime="2026-11-28T12:00:00Z"]')).toBeVisible();
   fireEvent.click(previous);
   expect(previous.parentElement).toHaveAttribute('open');
   expect(screen.getByText('Improved the first launch.')).toBeVisible();

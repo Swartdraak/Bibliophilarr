@@ -51,7 +51,7 @@ function BundledReleaseHistory({ dateFormat }: { dateFormat: string }) {
       {releases.map((release) => (
         <details
           key={release.version}
-          className={styles.update}
+          className={styles.bundledRelease}
           open={release.installed}
         >
           <summary>
@@ -70,16 +70,19 @@ function BundledReleaseHistory({ dateFormat }: { dateFormat: string }) {
               <Label
                 className={styles.label}
                 kind={release.installed ? kinds.SUCCESS : kinds.INVERSE}
-                title={
-                  release.installedOn
-                    ? formatDate(release.installedOn, dateFormat)
-                    : undefined
-                }
               >
                 {translate(
                   release.installed
                     ? 'CurrentlyInstalled'
                     : 'PreviouslyInstalled'
+                )}
+                {release.installedOn && (
+                  <>
+                    {' '}
+                    <time dateTime={release.installedOn}>
+                      {formatDate(release.installedOn, dateFormat)}
+                    </time>
+                  </>
                 )}
               </Label>
             )}

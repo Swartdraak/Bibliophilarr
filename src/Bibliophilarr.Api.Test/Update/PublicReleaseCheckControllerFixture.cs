@@ -50,7 +50,7 @@ namespace NzbDrone.Api.Test.Update
             version201.Sections.Single(section => section.Title == "Fixed").Entries.Should().Contain(
                 entry => entry.Contains("qBittorrent 5.2"));
             releases.Should().NotContain(release => release.Version == "Unreleased" || release.Version.Contains("-dev"));
-            releases.First(release => release.PublishedOn.HasValue).Version.Should().Be("2.0.1");
+            releases.Select(release => Version.Parse(release.Version)).Should().BeInDescendingOrder();
             recent.VerifyNoOtherCalls();
             publicDiscovery.VerifyNoOtherCalls();
         }
