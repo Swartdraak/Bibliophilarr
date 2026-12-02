@@ -339,6 +339,7 @@ class AuthorIndex extends Component {
               iconName={icons.REFRESH}
               spinningName={icons.REFRESH}
               isSpinning={isRefreshingAuthor}
+              isDisabled={hasNoAuthor}
               onPress={this.onRefreshAuthorPress}
             />
 

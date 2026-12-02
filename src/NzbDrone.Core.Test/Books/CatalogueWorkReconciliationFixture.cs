@@ -94,6 +94,35 @@ namespace NzbDrone.Core.Test.BooksTests
 
         [TestCase(true)]
         [TestCase(false)]
+        public void should_hold_shared_isbn_when_hardcover_work_ids_disagree(bool dryRun)
+        {
+            const string isbn = "9781442482890";
+            var author = AddAuthor(501);
+            var target = AddWork(author.Id, 221, null);
+            var source = AddWork(author.Id, 222, null);
+            source.Title = "Book!";
+            Db.Update(source);
+            var ebook = Db.Insert(new Edition { BookId = target.Id, ForeignEditionId = "hardcover:edition:221", Title = "Book", TitleSlug = "book-ebook", Isbn13 = isbn, IsEbook = true });
+            var audio = Db.Insert(new Edition { BookId = source.Id, ForeignEditionId = "hardcover:edition:222", Title = "Book!", TitleSlug = "book-audio", Isbn13 = isbn, Format = "Audiobook" });
+            var epub = Db.Insert(new BookFile { Path = "/library/book.epub", EditionId = ebook.Id, Quality = new QualityModel(Quality.EPUB) });
+            var m4b = Db.Insert(new BookFile { Path = "/library/book.m4b", EditionId = audio.Id, Quality = new QualityModel(Quality.M4B) });
+
+            var command = new ReconcileCatalogueWorksCommand { SourceBookId = source.Id, TargetBookId = target.Id, DryRun = dryRun };
+            var action = () => Subject.Execute(command);
+
+            action.Should().Throw<InvalidOperationException>().WithMessage("*distinct Hardcover work IDs*");
+            AllStoredModels.Select(book => book.Id).Should().BeEquivalentTo(new[] { target.Id, source.Id });
+            Db.All<Edition>().ToDictionary(edition => edition.Id, edition => edition.BookId)
+                .Should().Contain(ebook.Id, target.Id).And.Contain(audio.Id, source.Id);
+            Db.All<BookFile>().ToDictionary(file => file.Id, file => file.EditionId)
+                .Should().Contain(epub.Id, ebook.Id).And.Contain(m4b.Id, audio.Id);
+            var identity = Mocker.Resolve<CatalogueIdentityRepository>();
+            identity.FindByRoute(CatalogueEntityKind.Work, target.CanonicalId).Should().Be(target.Id);
+            identity.FindByRoute(CatalogueEntityKind.Work, source.CanonicalId).Should().Be(source.Id);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
         public void should_hold_shared_isbn_when_stored_open_library_claims_disagree(bool dryRun)
         {
             var author = AddAuthor(600);

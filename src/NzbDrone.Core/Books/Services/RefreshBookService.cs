@@ -39,6 +39,7 @@ namespace NzbDrone.Core.Books
         private readonly IEditionService _editionService;
         private readonly IMetadataProviderOrchestrator _orchestrator;
         private readonly IRefreshEditionService _refreshEditionService;
+        private readonly IRefreshSeriesService _refreshSeriesService;
         private readonly IMediaFileService _mediaFileService;
         private readonly IHistoryService _historyService;
         private readonly IEventAggregator _eventAggregator;
@@ -60,6 +61,7 @@ namespace NzbDrone.Core.Books
                                   IAuthorMetadataService authorMetadataService,
                                   IMetadataProviderOrchestrator orchestrator,
                                   IRefreshEditionService refreshEditionService,
+                                  IRefreshSeriesService refreshSeriesService,
                                   IMediaFileService mediaFileService,
                                   IHistoryService historyService,
                                   IEventAggregator eventAggregator,
@@ -77,6 +79,7 @@ namespace NzbDrone.Core.Books
             _editionService = editionService;
             _orchestrator = orchestrator;
             _refreshEditionService = refreshEditionService;
+            _refreshSeriesService = refreshSeriesService;
             _mediaFileService = mediaFileService;
             _historyService = historyService;
             _eventAggregator = eventAggregator;
@@ -546,6 +549,7 @@ namespace NzbDrone.Core.Books
 
         public bool RefreshBookInfo(Book book)
         {
+            var requestedWorkId = book.ForeignBookId;
             var data = GetSkyhookData(book);
 
             if (data?.Books?.Value == null)
@@ -554,15 +558,42 @@ namespace NzbDrone.Core.Books
                 return false;
             }
 
+            var remote = data.Books.Value.Single();
+            var remoteAuthorId = remote.AuthorMetadata?.Value?.ForeignAuthorId;
             var updated = RefreshBookInfo(book, data.Books, data, false);
             var persisted = _bookService.FindById(book.ForeignBookId);
 
             if (persisted?.Id == book.Id)
             {
                 _mediaCoverService.EnsureBookCovers(persisted);
+                FillMissingSeriesDescriptions(persisted, remote, requestedWorkId, remoteAuthorId);
             }
 
             return updated;
+        }
+
+        private void FillMissingSeriesDescriptions(Book stored, Book remote, string requestedWorkId, string remoteAuthorId)
+        {
+            if (stored.ForeignBookId != requestedWorkId || stored.ForeignBookId != remote.ForeignBookId ||
+                stored.ForeignBookId?.StartsWith("hardcover:work:", StringComparison.Ordinal) != true ||
+                remote.SeriesLinks?.Value is not { Count: > 0 } links ||
+                stored.Author?.Value is not { } author || author.ForeignAuthorId != remoteAuthorId)
+            {
+                return;
+            }
+
+            var descriptions = links.Select(link => link?.Series?.Value)
+                .Where(series => series?.ForeignSeriesId?.StartsWith("hardcover:series:", StringComparison.Ordinal) == true &&
+                                 series.Description.IsNotNullOrWhiteSpace())
+                .GroupBy(series => series.ForeignSeriesId, StringComparer.Ordinal)
+                .Select(group => (Id: group.Key, Description: group.Select(series => series.Description.Trim()).Distinct(StringComparer.Ordinal).ExclusiveOrDefault()))
+                .Where(candidate => candidate.Description != null)
+                .ToDictionary(candidate => candidate.Id, candidate => candidate.Description, StringComparer.Ordinal);
+
+            if (descriptions.Count > 0)
+            {
+                _refreshSeriesService.FillMissingHardcoverDescriptions(author, descriptions, stored);
+            }
         }
 
         public void Execute(BulkRefreshBookCommand message)
