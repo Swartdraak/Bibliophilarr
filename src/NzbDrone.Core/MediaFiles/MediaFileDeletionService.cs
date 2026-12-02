@@ -432,29 +432,41 @@ namespace NzbDrone.Core.MediaFiles
         [EventHandleOrder(EventHandleOrder.Last)]
         public void Handle(BookFileDeletedEvent message)
         {
-            if (message?.BookFile?.Author?.Value == null || message.BookFile.Path.IsNullOrWhiteSpace())
+            var path = message?.BookFile?.Path;
+            if (path.IsNullOrWhiteSpace() ||
+                message.Reason is DeleteMediaFileReason.Upgrade or DeleteMediaFileReason.RootFolderRemoved ||
+                !_configService.DeleteEmptyFolders)
             {
                 return;
             }
 
-            if (message.Reason == DeleteMediaFileReason.Upgrade)
+            try
             {
-                return;
+                var root = GetBookFileRoot(path);
+                var folder = Path.GetDirectoryName(path);
+                if (root.IsCalibreLibrary || root.Path.PathEquals(folder))
+                {
+                    return;
+                }
+
+                var directory = _diskProvider.GetDirectoryInfo(folder);
+                if (directory.Exists && _diskProvider.FolderEmpty(folder))
+                {
+                    // A nonrecursive filesystem delete cannot remove a newly arrived file.
+                    directory.Delete(recursive: false);
+                }
             }
-
-            if (_configService.DeleteEmptyFolders)
+            catch (NzbDroneClientException exception)
             {
-                var author = message.BookFile.Author.Value;
-                var bookFolder = message.BookFile.Path.GetParentPath();
-
-                if (_diskProvider.GetFiles(author.Path, true).Empty())
-                {
-                    _diskProvider.DeleteFolder(author.Path, true);
-                }
-                else if (_diskProvider.GetFiles(bookFolder, true).Empty())
-                {
-                    _diskProvider.RemoveEmptySubfolders(bookFolder);
-                }
+                _logger.Debug("Skipping empty-folder cleanup for file record {0}. {1}", message.BookFile.Id, exception.Message);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                _logger.Debug("The folder for file record {0} was already removed.", message.BookFile.Id);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.Warn(exception, "Could not remove the empty folder for file record {0}.", message.BookFile.Id);
             }
         }
     }

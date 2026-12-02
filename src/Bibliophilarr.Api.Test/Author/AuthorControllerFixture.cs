@@ -9,6 +9,8 @@ using NUnit.Framework;
 using NzbDrone.Common.Serializer;
 using NzbDrone.Core.Books;
 using NzbDrone.Core.Exceptions;
+using NzbDrone.Core.MediaFiles;
+using NzbDrone.Core.MediaFiles.Events;
 using NzbDrone.Test.Common.AutoMoq;
 
 namespace NzbDrone.Api.Test.Authors
@@ -18,6 +20,14 @@ namespace NzbDrone.Api.Test.Authors
     {
         private const string AuthorId = "openlibrary:author:OL123A";
         private static AuthorResource Resource => new AuthorResource { ForeignAuthorId = AuthorId, AuthorName = "Fixture Author" };
+
+        [Test]
+        public void should_accept_a_file_deletion_after_its_author_is_removed()
+        {
+            var controller = new AutoMoqer().Resolve<AuthorController>();
+            Assert.DoesNotThrow(() => controller.Handle(new BookFileDeletedEvent(
+                new BookFile { Id = 1, EditionId = 2 }, DeleteMediaFileReason.RootFolderRemoved)));
+        }
 
         [Test]
         public void should_return_retryable_sanitized_error_for_unavailable_author_metadata()

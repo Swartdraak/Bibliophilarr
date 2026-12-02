@@ -103,16 +103,21 @@ namespace NzbDrone.Core.Extras.Files
 
         public void Handle(BookFileDeletedEvent message)
         {
-            var bookFile = message.BookFile;
+            var bookFile = message?.BookFile;
+            if (bookFile == null)
+            {
+                return;
+            }
 
-            if (message.Reason == DeleteMediaFileReason.NoLinkedEpisodes)
+            var author = message.Reason is DeleteMediaFileReason.NoLinkedEpisodes or DeleteMediaFileReason.RootFolderRemoved
+                ? null
+                : bookFile.Author?.Value;
+            if (string.IsNullOrWhiteSpace(author?.Path))
             {
                 _logger.Debug("Removing track file from DB as part of cleanup routine, not deleting extra files from disk.");
             }
             else
             {
-                var author = bookFile.Author.Value;
-
                 foreach (var extra in _repository.GetFilesByBookFile(bookFile.Id))
                 {
                     var path = Path.Combine(author.Path, extra.RelativePath);

@@ -12,6 +12,8 @@ process.
 - Remove the inactive Donate link from the WebUI header and repository funding settings.
 - Keep the previous library scan decision visible when opening a held file in
   Manual Import.
+- Keep media and sidecar files when unregistering a library root and handle
+  missing directories and catalogue records without reset cleanup errors.
 
 ## [2.0.1]
 
