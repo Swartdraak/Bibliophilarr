@@ -10,6 +10,8 @@ process.
 ### Fixed
 
 - Remove the inactive Donate link from the WebUI header and repository funding settings.
+- Keep the previous library scan decision visible when opening a held file in
+  Manual Import.
 
 ## [2.0.1]
 

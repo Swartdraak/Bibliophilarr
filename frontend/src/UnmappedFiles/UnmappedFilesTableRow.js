@@ -229,6 +229,7 @@ class UnmappedFilesTableRow extends Component {
         <InteractiveImportModal
           isOpen={isInteractiveImportModalOpen}
           folder={folder}
+          previousHold={{ path, reason: reasonLabel }}
           showFilterExistingFiles={true}
           filterExistingFiles={false}
           showImportMode={false}
