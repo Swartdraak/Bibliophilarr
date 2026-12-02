@@ -7,6 +7,17 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Authors > Update All now refreshes metadata for the full library and reports
+  how many authors it will check.
+- Keep works with different Hardcover IDs separate when a shared ISBN or
+  series position is the only evidence they belong together.
+- Keep existing book metadata when an exact Hardcover lookup returns a different
+  work, multiple works, or a partial response with errors.
+- Fill a missing series description during Refresh Book when Hardcover returns
+  it for the exact saved work and series membership.
+
 ## [2.0.0]
 
 Native builds target .NET 10 and apply new catalogue and profile migrations.

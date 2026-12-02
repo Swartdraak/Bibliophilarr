@@ -74,6 +74,46 @@ namespace NzbDrone.Core.Test.BooksTests.Repositories
             Subject.Find(series.Id).Description.Should().Be(change == "nonblank" ? "Newer verified description" : null);
         }
 
+        [TestCase("linked")]
+        [TestCase("different work")]
+        [TestCase("changed canonical id")]
+        [TestCase("changed work source")]
+        public void should_require_the_exact_stored_member_for_a_work_scoped_fill(string status)
+        {
+            var (author, series, link) = AddLinkedSeries(null);
+            var witness = Db.All<Book>().Should().ContainSingle().Which;
+            using var connection = Mocker.Resolve<IMainDatabase>().OpenConnection();
+            if (status == "different work")
+            {
+                var other = Db.Insert(new Book
+                {
+                    AuthorMetadataId = author.AuthorMetadataId,
+                    ForeignBookId = "hardcover:work:457",
+                    TitleSlug = "different-work",
+                    Title = "Different work",
+                    CleanTitle = "differentwork"
+                });
+                connection.Execute("""UPDATE "SeriesBookLink" SET "BookId" = @member WHERE "Id" = @link""", new { member = other.Id, link = link.Id });
+            }
+            else if (status == "changed canonical id")
+            {
+                connection.Execute("""UPDATE "Books" SET "CanonicalId" = '112233445566475899aabbccddeeff01'""");
+            }
+            else if (status == "changed work source")
+            {
+                connection.Execute("""UPDATE "WorkSourceAssociations" SET "Evidence" = 'legacy-linked-id'""");
+            }
+
+            var before = Subject.Find(series.Id).LinkItems.Value.Should().ContainSingle().Which;
+            var linked = status == "linked";
+            Subject.TryFillHardcoverDescription(author, series, "Provider description", witness).Should().Be(linked);
+
+            var saved = Subject.Find(series.Id);
+            saved.Description.Should().Be(linked ? "Provider description" : null);
+            var after = saved.LinkItems.Value.Should().ContainSingle().Which;
+            (after.Id, after.BookId, after.Position).Should().Be((before.Id, before.BookId, before.Position));
+        }
+
         private (Author Author, Series Series, SeriesBookLink Link) AddLinkedSeries(string description)
         {
             var metadata = Db.Insert(new AuthorMetadata

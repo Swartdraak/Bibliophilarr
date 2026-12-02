@@ -11,7 +11,7 @@ namespace NzbDrone.Core.Books
     public interface IRefreshSeriesService
     {
         bool RefreshSeriesInfo(int authorMetadataId, List<Series> remoteBooks, Author remoteData, bool forceBookRefresh, bool forceUpdateFileTags, DateTime? lastUpdate);
-        void FillMissingHardcoverDescriptions(Author author, IReadOnlyDictionary<string, string> descriptions);
+        void FillMissingHardcoverDescriptions(Author author, IReadOnlyDictionary<string, string> descriptions, Book work = null);
     }
 
     public class RefreshSeriesService : RefreshEntityServiceBase<Series, SeriesBookLink>, IRefreshSeriesService
@@ -182,18 +182,21 @@ namespace NzbDrone.Core.Books
             });
         }
 
-        public void FillMissingHardcoverDescriptions(Author author, IReadOnlyDictionary<string, string> descriptions)
+        public void FillMissingHardcoverDescriptions(Author author, IReadOnlyDictionary<string, string> descriptions, Book work = null)
         {
             WithRefreshGates(new[] { $"author:{author.AuthorMetadataId}" }, () =>
                 WithRefreshGates(descriptions.Keys.Select(GetSeriesGateKey), () =>
                 {
                     var updated = false;
-                    foreach (var series in _seriesService.GetByAuthorMetadataId(author.AuthorMetadataId))
+                    var candidates = work == null
+                        ? _seriesService.GetByAuthorMetadataId(author.AuthorMetadataId)
+                        : _seriesService.FindById(descriptions.Keys.ToList());
+                    foreach (var series in candidates)
                     {
                         if (series.Description.IsNullOrWhiteSpace() &&
                             descriptions.TryGetValue(series.ForeignSeriesId, out var description))
                         {
-                            updated |= _seriesService.TryFillHardcoverDescription(author, series, description);
+                            updated |= _seriesService.TryFillHardcoverDescription(author, series, description, work);
                         }
                     }
 

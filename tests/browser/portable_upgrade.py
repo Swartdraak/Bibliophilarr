@@ -12,8 +12,10 @@ import re
 import secrets
 import shutil
 import sqlite3
+import struct
 import subprocess
 import tarfile
+import zlib
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import quote, urlsplit
@@ -43,6 +45,12 @@ EDITIONS = {
     ".epub": ("hardcover:edition:975403", "Ebook", 1),
     ".wav": ("hardcover:edition:975404", "Audiobook", 0),
 }
+LEGACY_VARIANT = TITLE + " (Archive Edition)"
+LEGACY_VARIANT_ID = "hardcover:work:975405"
+LEGACY_SERIES_ID = "hardcover:series:975406"
+AUTHOR_OVERVIEW = "An existing author biography from the fixture catalogue."
+EDITION_OVERVIEW = "An existing edition summary from the fixture catalogue."
+SERIES_OVERVIEW = "An existing series description from the fixture catalogue."
 
 
 def digest(path):
@@ -177,6 +185,8 @@ def open_db(profile, mode="ro"):
 
 
 def seed_stable_catalogue(profile, library, root):
+    portrait = json.dumps([{"coverType": "poster", "extension": ".png", "url": "https://example.invalid/author.png"}])
+    cover = json.dumps([{"coverType": "cover", "extension": ".png", "url": "https://example.invalid/book.png"}])
     with open_db(profile, "rw") as db, db:
         metadata = db.execute(
             """INSERT INTO AuthorMetadata
@@ -197,14 +207,72 @@ def seed_stable_catalogue(profile, library, root):
                 VALUES (?,?,?,?,?,0,1,'[]','[]','{}','{}')""",
             (metadata, BOOK_ID, BOOK_SLUG, TITLE, "theupgradefixtureobservatory"),
         ).lastrowid
+        db.execute("UPDATE AuthorMetadata SET Overview=?, Images=? WHERE Id=?", (AUTHOR_OVERVIEW, portrait, metadata))
         for external, media_format, ebook in EDITIONS.values():
             db.execute(
                 """INSERT INTO Editions
-                    (BookId,ForeignEditionId,Title,TitleSlug,Language,Format,IsEbook,Monitored,ManualAdd,Images,Links,Ratings)
-                    VALUES (?,?,?,?, 'en',?,?,1,1,'[]','[]','{}')""",
-                (book, external, TITLE, f"{BOOK_SLUG}-{media_format.lower()}", media_format, ebook),
+                    (BookId,ForeignEditionId,Title,TitleSlug,Language,Format,IsEbook,Monitored,ManualAdd,Overview,Images,Links,Ratings)
+                    VALUES (?,?,?,?, 'en',?,?,1,1,?,?,'[]','{}')""",
+                (book, external, TITLE, f"{BOOK_SLUG}-{media_format.lower()}", media_format, ebook, EDITION_OVERVIEW, cover),
             )
+        variant = db.execute(
+            """INSERT INTO Books
+                (AuthorMetadataId,ForeignBookId,TitleSlug,Title,CleanTitle,Monitored,AnyEditionOk,Links,Genres,Ratings,AddOptions)
+                VALUES (?,?,?,?,?,0,1,'[]','[]','{}','{}')""",
+            (metadata, LEGACY_VARIANT_ID, f"{BOOK_SLUG}-archive", LEGACY_VARIANT, "theupgradefixtureobservatoryarchiveedition"),
+        ).lastrowid
+        db.execute(
+            """INSERT INTO Editions
+                (BookId,ForeignEditionId,Title,TitleSlug,Language,Format,IsEbook,Monitored,ManualAdd,Images,Links,Ratings)
+                VALUES (?,?,?,?, 'en','Ebook',1,1,1,'[]','[]','{}')""",
+            (variant, "hardcover:edition:975405", LEGACY_VARIANT, f"{BOOK_SLUG}-archive-ebook"),
+        )
+        series = db.execute(
+            """INSERT INTO Series (ForeignSeriesId,Title,Description,Numbered,WorkCount,PrimaryWorkCount)
+                VALUES (?,?,?,1,1,1)""",
+            (LEGACY_SERIES_ID, "The Observatory Fixtures", SERIES_OVERVIEW),
+        ).lastrowid
+        db.execute(
+            """INSERT INTO SeriesBookLink (SeriesId,BookId,Position,SeriesPosition,IsPrimary)
+                VALUES (?,?, '1',1,1)""",
+            (series, book),
+        )
+
+    for image in inherited_cover_paths(profile, author, book):
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(inherited_cover_png())
     return author, book
+
+
+def inherited_cover_paths(profile, author, book):
+    return (
+        profile / "MediaCover" / str(author) / "poster.png",
+        profile / "MediaCover" / "Books" / str(book) / "cover.png",
+    )
+
+
+def inherited_cover_png():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0)
+    pixels = zlib.compress((b"\0" + b"\x48\x70\xa0" * 16) * 16)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+def assert_inherited_catalogue(profile, author, book):
+    with open_db(profile) as db:
+        assert db.execute("SELECT Overview FROM AuthorMetadata WHERE ForeignAuthorId=?", (AUTHOR_ID,)).fetchone() == (AUTHOR_OVERVIEW,)
+        assert db.execute("SELECT Overview FROM Editions WHERE BookId=? ORDER BY Id", (book,)).fetchall() == [(EDITION_OVERVIEW,)] * 2
+        assert db.execute(
+            """SELECT b.Title,e.Overview,e.Images FROM Books b JOIN Editions e ON e.BookId=b.Id
+               WHERE b.ForeignBookId=?""", (LEGACY_VARIANT_ID,),
+        ).fetchone() == (LEGACY_VARIANT, None, "[]"), "A distinct legacy work or its unfilled metadata changed"
+        assert db.execute(
+            """SELECT s.Description,l.Position,l.IsPrimary FROM Series s JOIN SeriesBookLink l ON l.SeriesId=s.Id
+               WHERE s.ForeignSeriesId=? AND l.BookId=?""", (LEGACY_SERIES_ID, book),
+        ).fetchone() == (SERIES_OVERVIEW, "1", 1)
+    assert all(path.read_bytes() == inherited_cover_png() for path in inherited_cover_paths(profile, author, book))
 
 
 def fixture_import(api, inbox, author, book):
@@ -236,6 +304,7 @@ def schema(profile):
 
 
 def snapshot(api, profile, library, root, author, book, original):
+    assert_inherited_catalogue(profile, author, book)
     signed_root = check_status(api.get(f"/api/v1/rootfolder/{root}"), 200, "root identity").json()
     signed_author = check_status(api.get(f"/api/v1/author/{author}"), 200, "author identity").json()
     work = check_status(api.get(f"/api/v1/book/{book}"), 200, "work identity").json()
@@ -266,7 +335,7 @@ def snapshot(api, profile, library, root, author, book, original):
     return state, canonical
 
 
-def browser_login(browser, base, username, password, evidence, canonical_book=None):
+def browser_login(browser, base, username, password, evidence, author, book_id, canonical_book=None):
     with browser.new_context(viewport={"width": 1366, "height": 860}, service_workers="block") as context:
         context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base + "/") else route.abort())
         page = context.new_page()
@@ -279,7 +348,10 @@ def browser_login(browser, base, username, password, evidence, canonical_book=No
         check_status(response.value, 302, "signed Forms browser login")
         page.wait_for_url(base + "/books")
         assert any(cookie["name"].endswith("Auth") for cookie in context.cookies(base))
-        book = page.get_by_role("link", name=TITLE, exact=True).first
+        for path in (f"/MediaCover/{author}/poster.png", f"/MediaCover/Books/{book_id}/cover.png"):
+            image = check_status(context.request.get(base + path), 200, "inherited cached artwork")
+            assert image.body() == inherited_cover_png(), image.headers.get("content-type")
+        book = page.locator(f'a[href="/book/{canonical_book or BOOK_SLUG}"]').first
         expect(book).to_be_visible()
         book.click()
         if canonical_book:
@@ -347,7 +419,7 @@ def verify(args, work, baseline_binary, candidate_binary, report):
             original = fixture_import(api, work / "inbox", author, book)
             stable_state, stable_identity = snapshot(api, profile, library, root, author, book, original)
             assert stable_identity == (None, None)
-            browser_login(browser, base, username, password, args.evidence / "stable.png")
+            browser_login(browser, base, username, password, args.evidence / "stable.png", author, book)
         stable_schema = schema(profile)
         assert STABLE_SCHEMA_VERSION in stable_schema, "The published profile is missing its final numbered migration"
         assert set(stable_schema).isdisjoint(args.expected_new_migrations), "A candidate migration is already present in the published profile"
@@ -367,7 +439,7 @@ def verify(args, work, baseline_binary, candidate_binary, report):
                 assert None not in candidate_ids and len(set(candidate_ids)) == 2, "Canonical IDs were not backfilled"
             else:
                 assert candidate_ids == stable_identity, "Unexpected canonical IDs in the candidate"
-            browser_login(browser, base, username, password, args.evidence / "candidate.png", candidate_ids[1])
+            browser_login(browser, base, username, password, args.evidence / "candidate.png", author, book, candidate_ids[1])
         candidate_schema = schema(profile)
         assert set(candidate_schema) == set(stable_schema).union(args.expected_new_migrations), "Unexpected candidate schema migrations"
         with app(candidate_binary, "candidate-restart", key), signed(key) as api:
@@ -380,7 +452,7 @@ def verify(args, work, baseline_binary, candidate_binary, report):
         with app(baseline_binary, "stable-rollback", key), signed(key) as api:
             assert version(api) == stable_version
             assert snapshot(api, profile, library, root, author, book, original) == (stable_state, stable_identity)
-            browser_login(browser, base, username, password, args.evidence / "restored-stable.png")
+            browser_login(browser, base, username, password, args.evidence / "restored-stable.png", author, book)
         assert schema(profile) == stable_schema
         assert proxy.attempts == 0, "The app attempted HTTP egress through the local rejecting proxy"
         report.update(stable_version=stable_version, candidate_version=candidate_version,
@@ -388,6 +460,7 @@ def verify(args, work, baseline_binary, candidate_binary, report):
                       restored_stable_schema=True, stable_file_ids={ext: row[:2] for ext, row in stable_state.items()},
                       forms_login_verified=True, preserved_api_key=True, candidate_canonical_ids=candidate_ids,
                       verified_backup_copy=True, managed_http_proxy_attempts=proxy.attempts,
+                      preserved_inherited_catalogue_metadata_and_cover_cache=True,
                       forward_assembly_version=version_advanced, upgrade_ui_eligibility_tested=False)
 
 
