@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using NLog;
 using NzbDrone.Common.Cache;
@@ -437,16 +438,21 @@ namespace NzbDrone.Core.Download.Clients.QBittorrent
                     throw new DownloadClientUnavailableException("Failed to connect to qBittorrent, please check your settings.", ex);
                 }
 
-                // returns "Fails." on bad login
-                if (response.Content != "Ok.")
+                cookies = response.GetCookies();
+
+                // qBittorrent 5.2 returns no response body and issues a session cookie.
+                var legacySuccess = response.StatusCode == HttpStatusCode.OK && response.Content == "Ok.";
+                var sessionSuccess = response.StatusCode == HttpStatusCode.NoContent &&
+                    cookies.Any(cookie => !string.IsNullOrWhiteSpace(cookie.Value) &&
+                        (cookie.Key == "SID" || cookie.Key.StartsWith("QBT_SID_", StringComparison.Ordinal)));
+
+                if (!legacySuccess && !sessionSuccess)
                 {
                     _logger.Debug("qbitTorrent authentication failed.");
                     throw new DownloadClientAuthenticationException("Failed to authenticate with qBittorrent.");
                 }
 
                 _logger.Debug("qBittorrent authentication succeeded.");
-
-                cookies = response.GetCookies();
 
                 _authCookieCache.Set(authKey, cookies);
             }
