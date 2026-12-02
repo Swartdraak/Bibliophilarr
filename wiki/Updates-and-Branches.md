@@ -2,10 +2,17 @@
 
 ## Release channels
 
-Bibliophilarr defaults to `main` for stable releases. The `master` value is a
-compatibility alias. The application also recognizes `develop` and `nightly`
-as branch values, but selecting either does not make a public build available.
-Use the latest published stable release for a supported installation.
+When the update channel selector is available, it offers these channels:
+
+| Channel | Branch | Availability |
+| --- | --- | --- |
+| Stable | `main` | Published stable releases. The legacy `master` value displays as Stable. |
+| Staging | `staging` | Test builds when tagged and published as release candidates. |
+| Development | `develop` | Development builds may be untested. There are currently no public development downloads. |
+
+Switching channels requires a saved choice. Older custom values such as
+`nightly` remain visible until you choose a supported channel. For an externally
+managed installation, use its package manager to change the update source.
 [Stable releases](https://github.com/Swartdraak/Bibliophilarr/releases/latest)
 
 The repository promotes `develop` through `staging` to `main`. Staging
@@ -15,8 +22,13 @@ release approval. [Branch policy](../BRANCHING.md)
 ## Check for updates
 
 Open **System > Updates** to view the installed version and available update
-options. Some deployments use their configured services endpoint. Builds
-that support public release discovery also offer **Check for stable release**
+options. Builds with bundled release notes show the change history included
+with the application and any recorded installation dates. The newest release
+with a verified publication date is labeled **Latest known stable**. You can
+read these notes while offline or with public discovery disabled.
+
+Some deployments use their configured services endpoint. Builds that support
+public release discovery also offer **Check for stable release**
 when `Bibliophilarr__Update__PublicReleaseDiscovery=true`. This manual check
 compares the installed version to the official stable release and opens the
 release notes. It does not install the update.

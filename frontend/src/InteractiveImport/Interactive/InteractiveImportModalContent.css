@@ -38,6 +38,12 @@
   color: var(--dangerColor);
 }
 
+.previousHold {
+  composes: alert from '~Components/Alert.css';
+
+  overflow-wrap: anywhere;
+}
+
 @media only screen and (max-width: $breakpointSmall) {
   .footer {
     .leftButtons,

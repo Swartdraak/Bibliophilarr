@@ -25,6 +25,12 @@
   margin-top: 20px;
 }
 
+.bundledRelease {
+  composes: update;
+
+  overflow-wrap: anywhere;
+}
+
 .info {
   display: flex;
   align-items: center;

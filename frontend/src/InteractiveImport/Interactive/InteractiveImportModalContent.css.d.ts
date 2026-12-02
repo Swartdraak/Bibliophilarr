@@ -8,6 +8,7 @@ interface CssExports {
   'footer': string;
   'importMode': string;
   'leftButtons': string;
+  'previousHold': string;
   'rightButtons': string;
 }
 export const cssExports: CssExports;

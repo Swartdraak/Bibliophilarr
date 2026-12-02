@@ -4,6 +4,7 @@ using FizzWare.NBuilder;
 using Moq;
 using NUnit.Framework;
 using NzbDrone.Core.Books;
+using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.History;
 using NzbDrone.Core.Indexers;
@@ -69,6 +70,15 @@ namespace NzbDrone.Core.Test.HistoryTests
 
             Mocker.GetMock<IHistoryRepository>()
                 .Verify(v => v.Insert(It.Is<EntityHistory>(h => h.SourceTitle == Path.GetFileNameWithoutExtension(localTrack.Path))));
+        }
+
+        [Test]
+        public void should_skip_deletion_history_when_the_author_has_already_been_removed()
+        {
+            var file = new BookFile { Id = 3, Author = new LazyLoaded<Author>(null), Edition = new Edition { BookId = 8 } };
+
+            Assert.DoesNotThrow(() => Subject.Handle(new BookFileDeletedEvent(file, DeleteMediaFileReason.MissingFromDisk)));
+            Mocker.GetMock<IHistoryRepository>().Verify(repository => repository.Insert(It.IsAny<EntityHistory>()), Times.Never());
         }
     }
 }

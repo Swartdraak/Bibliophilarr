@@ -4,8 +4,11 @@ using FizzWare.NBuilder;
 using Moq;
 using NUnit.Framework;
 using NzbDrone.Core.Books;
+using NzbDrone.Core.Datastore.Events;
 using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.MediaFiles.Events;
+using NzbDrone.Core.Messaging.Events;
+using NzbDrone.Core.RootFolders;
 using NzbDrone.Core.Test.Framework;
 
 namespace NzbDrone.Core.Test.MediaFiles.TrackFileMovingServiceTests
@@ -50,6 +53,21 @@ namespace NzbDrone.Core.Test.MediaFiles.TrackFileMovingServiceTests
             Subject.Delete(_trackFiles[0], DeleteMediaFileReason.Manual);
 
             VerifyEventPublished<BookFileDeletedEvent>(Times.Once());
+        }
+
+        [Test]
+        public void should_distinguish_root_removal_from_a_media_delete()
+        {
+            var root = new RootFolder { Id = 1, Path = "/C/Test/Music" };
+            Mocker.GetMock<IMediaFileRepository>()
+                .Setup(repository => repository.GetFilesWithBasePath(root.Path))
+                .Returns(_trackFiles);
+
+            Subject.HandleAsync(new ModelEvent<RootFolder>(root, ModelAction.Deleted));
+
+            Mocker.GetMock<IMediaFileRepository>().Verify(repository => repository.DeleteMany(_trackFiles), Times.Once());
+            Mocker.GetMock<IEventAggregator>().Verify(aggregator => aggregator.PublishEvent(
+                It.Is<BookFileDeletedEvent>(message => message.Reason == DeleteMediaFileReason.RootFolderRemoved)), Times.Exactly(2));
         }
 
         [Test]
