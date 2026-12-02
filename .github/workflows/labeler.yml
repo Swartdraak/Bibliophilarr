@@ -8,36 +8,33 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited, assigned, unassigned, labeled, unlabeled]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ (contains(fromJSON('["opened","synchronize","reopened"]'), github.event.action) || github.event.changes.base.ref.from != null) && 'changed-files' || 'metadata' }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pull-requests: write
 
 jobs:
-  # Legacy no-op job to clear the orphaned 'triage' check from the previous
-  # pull_request_target-based workflow generation. Branch protection requires
-  # that no stale failing checks block the merge; this job ensures the old
-  # context is replaced with a passing result on every PR.
-  triage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    steps:
-      - name: "No-op (legacy context compatibility)"
-        run: echo "Legacy triage context satisfied"
-
   label-policy:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: "Checkout trusted base branch for labeler"
+        if: ${{ contains(fromJSON('["opened","synchronize","reopened"]'), github.event.action) || github.event.changes.base.ref.from != null }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          fetch-depth: 0
+          sparse-checkout: .github/labeler.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
         # Use the trusted base-branch SHA for the workflow config so the labeler
         # policy cannot be sourced from untrusted PR-controlled content. The PR
         # changed-file set is still evaluated against the candidate branch, but the
         # label mapping itself is loaded from the repository's approved base state.
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        if: ${{ contains(fromJSON('["opened","synchronize","reopened"]'), github.event.action) || github.event.changes.base.ref.from != null }}
       - name: Enforce PR metadata contract
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:

@@ -7,6 +7,13 @@ process.
 
 ## [Unreleased]
 
+### Changed
+
+- Cancel superseded PR runs and group routine dependency updates. Keep the
+  required checks and release rehearsals for the candidate being promoted.
+- Build the static WebUI once per package run and verify it before assembling
+  each native archive.
+
 ## [2.0.1]
 
 ### Fixed

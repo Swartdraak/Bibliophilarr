@@ -106,7 +106,9 @@ A normal merge rejection is a policy/requirements problem to diagnose and repair
 
 For orchestration, use live repository information.
 
-Inspect current PRs and target branches, head SHAs, required checks, review threads, Copilot findings, open issues, Dependabot, branches, Actions/runners, badges, Projects, Wiki, labels/milestones, and tags/releases.
+Inspect current PRs and target branches, head SHAs, required checks, review threads, existing Copilot findings, open issues, Dependabot, branches, Actions/runners, badges, Projects, Wiki, labels/milestones, and tags/releases.
+
+Follow the GitHub usage guidance in `AGENTS.md`. Use local validation before pushing, reuse exact candidate checks, and request another GitHub Copilot review only with explicit maintainer authorization.
 
 A failed GitHub query is a tooling blocker, not an empty result.
 
