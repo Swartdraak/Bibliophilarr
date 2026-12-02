@@ -7,6 +7,10 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Remove the inactive Donate link from the WebUI header and repository funding settings.
+
 ## [2.0.1]
 
 ### Fixed
