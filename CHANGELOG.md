@@ -10,7 +10,8 @@ process.
 ### Fixed
 
 - Report approved and rejected files separately from candidate identification
-  in import decision logs, including failures to read metadata.
+  in import decision logs, including failures to read metadata. Keep
+  candidate and provider counts specific to each concurrent import.
 
 ## [2.0.1]
 
