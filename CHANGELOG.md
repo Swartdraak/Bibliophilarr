@@ -7,6 +7,10 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevent stored login passwords from marking General Settings as changed.
+
 ## [2.0.1]
 
 ### Fixed
