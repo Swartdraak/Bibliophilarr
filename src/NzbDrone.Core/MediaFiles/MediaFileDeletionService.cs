@@ -464,6 +464,10 @@ namespace NzbDrone.Core.MediaFiles
             {
                 _logger.Debug("The folder for file record {0} was already removed.", message.BookFile.Id);
             }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.Warn(exception, "Could not remove the empty folder for file record {0}.", message.BookFile.Id);
+            }
         }
     }
 }

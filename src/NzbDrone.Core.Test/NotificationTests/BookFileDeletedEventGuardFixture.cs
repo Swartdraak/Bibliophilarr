@@ -11,6 +11,7 @@ using NzbDrone.Core.MediaFiles.Events;
 using NzbDrone.Core.Notifications;
 using NzbDrone.Core.RootFolders;
 using NzbDrone.Core.Test.Framework;
+using NzbDrone.Test.Common;
 
 namespace NzbDrone.Core.Test.NotificationTests
 {
@@ -46,11 +47,12 @@ namespace NzbDrone.Core.Test.NotificationTests
             Assert.DoesNotThrow(() => Subject.Handle(new BookFileDeletedEvent(null, DeleteMediaFileReason.Manual)));
         }
 
-        [TestCase(DeleteMediaFileReason.RootFolderRemoved, true, false)]
-        [TestCase(DeleteMediaFileReason.Manual, false, false)]
-        [TestCase(DeleteMediaFileReason.Manual, true, true)]
+        [TestCase(DeleteMediaFileReason.RootFolderRemoved, true, false, false)]
+        [TestCase(DeleteMediaFileReason.Manual, false, false, false)]
+        [TestCase(DeleteMediaFileReason.Manual, true, true, false)]
+        [TestCase(DeleteMediaFileReason.Manual, true, true, true)]
         public void should_only_remove_an_existing_empty_file_parent_for_media_deletion(
-            DeleteMediaFileReason reason, bool exists, bool shouldDelete)
+            DeleteMediaFileReason reason, bool exists, bool shouldDelete, bool becameNonEmpty)
         {
             var root = Path.GetFullPath("ebooks");
             var folder = Path.Combine(root, "Author");
@@ -61,6 +63,11 @@ namespace NzbDrone.Core.Test.NotificationTests
             };
             var directory = new Mock<IDirectoryInfo>();
             directory.SetupGet(info => info.Exists).Returns(exists);
+            if (becameNonEmpty)
+            {
+                directory.Setup(info => info.Delete(false)).Throws(new IOException("Directory is not empty."));
+            }
+
             Mocker.GetMock<IConfigService>().SetupGet(config => config.DeleteEmptyFolders).Returns(true);
             Mocker.GetMock<IRootFolderService>()
                 .Setup(roots => roots.GetBestRootFolder(file.Path))
@@ -74,6 +81,10 @@ namespace NzbDrone.Core.Test.NotificationTests
 
             directory.Verify(info => info.Delete(false), shouldDelete ? Times.Once() : Times.Never());
             disk.Verify(d => d.DeleteFolder(It.IsAny<string>(), It.IsAny<bool>()), Times.Never());
+            if (becameNonEmpty)
+            {
+                ExceptionVerification.ExpectedWarns(1);
+            }
         }
     }
 }
