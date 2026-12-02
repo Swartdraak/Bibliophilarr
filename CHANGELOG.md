@@ -17,6 +17,9 @@ process.
 - Prevent stored login passwords from marking General Settings as changed.
 - Show Stable, Staging and Development together in the update channel selector.
   Keep the previous channel until the user saves a different selection.
+- Let an explicitly selected author pair reconcile after an incomplete
+  Open Library bibliography when two distinct works independently verify
+  both provider identities.
 
 ### Added
 

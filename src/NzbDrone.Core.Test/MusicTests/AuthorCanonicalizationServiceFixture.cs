@@ -242,6 +242,66 @@ namespace NzbDrone.Core.Test.MusicTests
                 Times.Exactly(competingAuthor || hardcoverFailure == "cooldown" ? 0 : confirmedWorks));
         }
 
+        [TestCase(false, "verified pair")]
+        [TestCase(true, "verified pair")]
+        [TestCase(false, "one witness")]
+        [TestCase(true, "repeated work")]
+        [TestCase(true, "conflicting credit")]
+        [TestCase(false, "different authority")]
+        [TestCase(false, "unconfirmed early end")]
+        public void should_reconcile_a_selected_author_pair_only_with_two_independent_verified_works(bool reverse, string scenario)
+        {
+            _duplicate.Metadata.Value.Name = "Ursula K. Le Guin";
+            const string firstIsbn = "9781442482890";
+            const string secondIsbn = "9781455546176";
+            var works = new List<Book>
+            {
+                Work("hardcover:work:20", "A Fixture Work", firstIsbn),
+                Work("hardcover:work:21", "Another Fixture Work", secondIsbn)
+            };
+            var openLibraryId = _primary.ForeignAuthorId;
+            var hardcoverId = _duplicate.ForeignAuthorId;
+            var incomplete = new MetadataProviderUnavailableException(
+                "get-author-info",
+                scenario == "different authority" ? "openlibrary:author:OL99A" : openLibraryId,
+                new InvalidOperationException("Fixture pagination stopped early."),
+                scenario != "unconfirmed early end");
+            var orchestrator = Mocker.GetMock<IMetadataProviderOrchestrator>();
+            orchestrator.Setup(service => service.GetAuthorInfo(openLibraryId, true)).Throws(incomplete);
+            orchestrator.Setup(service => service.GetAuthorInfo(hardcoverId, true))
+                .Returns(new Author { ForeignAuthorId = hardcoverId, Books = works });
+            orchestrator.Setup(service => service.GetVerifiedAuthorWorkTitle(hardcoverId, works[0].ForeignBookId, firstIsbn))
+                .Returns(works[0].Title);
+            orchestrator.Setup(service => service.GetVerifiedAuthorWorkTitle(hardcoverId, works[1].ForeignBookId, secondIsbn))
+                .Returns(works[1].Title);
+            orchestrator.Setup(service => service.GetVerifiedOpenLibraryAuthorWorkByIsbn(openLibraryId, firstIsbn))
+                .Returns(("openlibrary:work:OL10W", works[0].Title));
+            if (scenario != "one witness")
+            {
+                orchestrator.Setup(service => service.GetVerifiedOpenLibraryAuthorWorkByIsbn(openLibraryId, secondIsbn))
+                    .Returns((scenario == "repeated work" ? "openlibrary:work:OL10W" : "openlibrary:work:OL11W",
+                        scenario == "conflicting credit" ? "Unrelated Work" : works[1].Title));
+            }
+
+            Func<bool> verify = () => reverse
+                ? Subject.VerifyDistinctAuthorities(_duplicate, _primary)
+                : Subject.VerifyDistinctAuthorities(_primary, _duplicate);
+            if (scenario == "verified pair")
+            {
+                verify().Should().BeTrue();
+                orchestrator.Verify(service => service.GetAuthorInfo(hardcoverId, true), Times.Once());
+            }
+            else
+            {
+                verify.Should().Throw<MetadataProviderUnavailableException>().Which.Should().BeSameAs(incomplete);
+            }
+
+            if (scenario is "different authority" or "unconfirmed early end")
+            {
+                orchestrator.Verify(service => service.GetVerifiedOpenLibraryAuthorWorkByIsbn(openLibraryId, It.IsAny<string>()), Times.Never());
+            }
+        }
+
         private static Book Work(string id, string title, string isbn)
         {
             return new Book
