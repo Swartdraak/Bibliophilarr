@@ -56,6 +56,7 @@ namespace NzbDrone.App.Test
 
             // set up a dummy broadcaster and lifetime to allow tests to resolve
             container.RegisterInstance<IHostLifetime>(new Mock<IHostLifetime>().Object);
+            container.RegisterInstance<IHostApplicationLifetime>(Mock.Of<IHostApplicationLifetime>());
             container.RegisterInstance<IBroadcastSignalRMessage>(new Mock<IBroadcastSignalRMessage>().Object);
             container.RegisterInstance<IOptions<PostgresOptions>>(new Mock<IOptions<PostgresOptions>>().Object);
             container.RegisterInstance<IOptions<AuthOptions>>(new Mock<IOptions<AuthOptions>>().Object);

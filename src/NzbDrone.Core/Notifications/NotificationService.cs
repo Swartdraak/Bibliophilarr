@@ -278,18 +278,24 @@ namespace NzbDrone.Core.Notifications
 
         public void Handle(BookFileDeletedEvent message)
         {
-            if (message?.BookFile?.Edition?.Value?.Book == null || message.BookFile.Author == null)
+            if (message?.BookFile == null || message.Reason == DeleteMediaFileReason.RootFolderRemoved)
             {
+                return;
+            }
+
+            var author = message.BookFile.Author?.Value;
+            var book = message.BookFile.Edition?.Value?.Book?.Value;
+            if (author == null || book == null)
+            {
+                _logger.Debug("Skipping file deletion notification for record {0} because its author or book is no longer available.", message.BookFile.Id);
                 return;
             }
 
             var deleteMessage = new BookFileDeleteMessage();
 
-            var book = new List<Book> { message.BookFile.Edition.Value.Book };
-
-            deleteMessage.Message = GetMessage(message.BookFile.Author, book, message.BookFile.Quality);
+            deleteMessage.Message = GetMessage(author, new List<Book> { book }, message.BookFile.Quality);
             deleteMessage.BookFile = message.BookFile;
-            deleteMessage.Book = message.BookFile.Edition.Value.Book;
+            deleteMessage.Book = book;
             deleteMessage.Reason = message.Reason;
 
             foreach (var notification in _notificationFactory.OnBookFileDeleteEnabled())
@@ -298,7 +304,7 @@ namespace NzbDrone.Core.Notifications
                 {
                     if (message.Reason != MediaFiles.DeleteMediaFileReason.Upgrade || ((NotificationDefinition)notification.Definition).OnBookFileDeleteForUpgrade)
                     {
-                        if (ShouldHandleAuthor(notification.Definition, message.BookFile.Author))
+                        if (ShouldHandleAuthor(notification.Definition, author))
                         {
                             notification.OnBookFileDelete(deleteMessage);
                             _notificationStatusService.RecordSuccess(notification.Definition.Id);

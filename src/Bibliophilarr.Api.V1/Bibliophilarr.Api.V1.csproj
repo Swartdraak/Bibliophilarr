@@ -3,6 +3,7 @@
     <TargetFrameworks>net10.0</TargetFrameworks>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="Bibliophilarr.ReleaseChangelog.md" />
     <ProjectReference Include="..\Bibliophilarr.Http\Bibliophilarr.Http.csproj" />
     <ProjectReference Include="..\NzbDrone.Common\Bibliophilarr.Common.csproj" />
     <ProjectReference Include="..\NzbDrone.Core\Bibliophilarr.Core.csproj" />

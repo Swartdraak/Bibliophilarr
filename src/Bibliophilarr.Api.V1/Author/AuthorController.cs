@@ -301,12 +301,16 @@ namespace Bibliophilarr.Api.V1.Author
         [NonAction]
         public void Handle(BookFileDeletedEvent message)
         {
-            if (message.Reason == DeleteMediaFileReason.Upgrade)
+            if (message == null || message.Reason == DeleteMediaFileReason.Upgrade)
             {
                 return;
             }
 
-            BroadcastResourceChange(ModelAction.Updated, GetAuthorResource(message.BookFile.Author.Value));
+            var author = message.BookFile?.Author?.Value;
+            if (author != null)
+            {
+                BroadcastResourceChange(ModelAction.Updated, GetAuthorResource(author));
+            }
         }
 
         [NonAction]

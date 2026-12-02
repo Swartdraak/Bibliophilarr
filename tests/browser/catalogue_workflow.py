@@ -461,6 +461,7 @@ def verify_poor_local_import_selection(api, work, book):
             raise AssertionError("Missing one-file import summary for the poor-match fixture")
 
         assert "poor=1," in summary and "remote_searches=1," in summary, summary
+        assert "files_approved=0, files_rejected=1," in summary and "candidate_rate=" in summary, summary
         assert not any((event.get("exceptionType") or "").endswith("ArgumentNullException") or
                        event["message"].startswith("Error identifying release")
                        for event in recent if event["logger"] in ("IdentificationService", "ImportDecisionMaker"))
