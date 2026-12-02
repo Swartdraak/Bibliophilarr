@@ -83,13 +83,6 @@ class PageHeader extends Component {
 
         <div className={styles.right}>
           <CommandNotifications />
-          <IconButton
-            className={styles.donate}
-            name={icons.HEART}
-            aria-label="Donate"
-            to="https://opencollective.com/bibliophilarr"
-            size={14}
-          />
           <PageHeaderActionsMenuConnector
             onKeyboardShortcutsPress={this.onOpenKeyboardShortcutsModal}
           />
