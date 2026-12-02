@@ -27,7 +27,8 @@ system. Target a compatible minor release if the delivered features qualify
 under SemVer. Set the version after reviewing the actual compatibility changes.
 The live [issue queue](https://github.com/Swartdraak/Bibliophilarr/issues) and
 [PR queue](https://github.com/Swartdraak/Bibliophilarr/pulls) track implementation.
-The December 2 baseline was 38 open issues and 14 open PRs.
+The 2026-12-02 snapshot had 38 open issues and 14 open PRs. Use the live
+queues for current counts.
 
 ### Correct catalogue identity and recover metadata
 
