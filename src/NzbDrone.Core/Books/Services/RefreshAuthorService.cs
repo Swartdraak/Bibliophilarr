@@ -975,7 +975,7 @@ namespace NzbDrone.Core.Books
             return series;
         }
 
-        private void RefreshSelectedAuthors(List<int> authorIds, bool isNew, CommandTrigger trigger, bool reportSummary)
+        private void RefreshSelectedAuthors(List<int> authorIds, bool isNew, CommandTrigger trigger, bool reportSummary, bool reportStart = false)
         {
             var updated = false;
             var noMatch = 0;
@@ -983,6 +983,11 @@ namespace NzbDrone.Core.Books
             var unavailableMetadata = 0;
             var otherFailures = 0;
             var authors = _authorService.GetAuthors(authorIds);
+
+            if (reportStart)
+            {
+                _logger.ProgressInfo("Refreshing metadata for {0} authors.", authors.Count);
+            }
 
             foreach (var author in authors)
             {
@@ -1043,7 +1048,14 @@ namespace NzbDrone.Core.Books
 
         public void Execute(BulkRefreshAuthorCommand message)
         {
-            RefreshSelectedAuthors(message.AuthorIds, message.AreNewAuthors, message.Trigger, reportSummary: true);
+            var authorIds = message.AuthorIds ?? new List<int>();
+            var refreshAll = message.AllAuthors && message.Trigger == CommandTrigger.Manual && !message.AreNewAuthors && authorIds.Count == 0;
+            if (refreshAll)
+            {
+                authorIds = _authorService.GetAllAuthors().OrderBy(author => author.Name).Select(author => author.Id).ToList();
+            }
+
+            RefreshSelectedAuthors(authorIds, message.AreNewAuthors, message.Trigger, reportSummary: true, reportStart: refreshAll);
         }
 
         public void Execute(RefreshAuthorCommand message)
