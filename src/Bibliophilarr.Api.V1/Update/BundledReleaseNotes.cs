@@ -1,3 +1,5 @@
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -9,15 +11,15 @@ namespace Bibliophilarr.Api.V1.Update
 {
     public sealed record ReleaseNoteSection
     {
-        public string Title { get; init; }
-        public IReadOnlyList<string> Entries { get; init; }
+        public string? Title { get; init; }
+        required public IReadOnlyList<string> Entries { get; init; }
     }
 
     public sealed record BundledReleaseNotes
     {
-        public string Version { get; init; }
+        required public string Version { get; init; }
         public DateOnly? PublishedOn { get; init; }
-        public IReadOnlyList<ReleaseNoteSection> Sections { get; init; }
+        required public IReadOnlyList<ReleaseNoteSection> Sections { get; init; }
         public bool Installed { get; init; }
         public DateTime? InstalledOn { get; init; }
     }
@@ -35,7 +37,8 @@ namespace Bibliophilarr.Api.V1.Update
 
         private static IReadOnlyList<BundledReleaseNotes> Load()
         {
-            using var stream = typeof(BundledReleaseArchive).Assembly.GetManifestResourceStream("Bibliophilarr.ReleaseChangelog.md");
+            using var stream = typeof(BundledReleaseArchive).Assembly.GetManifestResourceStream("Bibliophilarr.ReleaseChangelog.md")
+                ?? throw new InvalidOperationException("This build does not include the bundled release changelog.");
             using var reader = new StreamReader(stream);
             var releases = Regex.Split(reader.ReadToEnd(), @"(?m)^## \[([^\]\r\n]+)\][^\r\n]*\r?$");
             var notes = new List<(Version Version, BundledReleaseNotes Release)>();
@@ -75,7 +78,7 @@ namespace Bibliophilarr.Api.V1.Update
             return notes.OrderByDescending(note => note.Version).Select(note => note.Release).ToArray();
         }
 
-        private static void AddSection(List<ReleaseNoteSection> sections, string title, string content)
+        private static void AddSection(List<ReleaseNoteSection> sections, string? title, string content)
         {
             var entries = Regex.Split(content.Trim(), @"(?:\r?\n){2,}|\r?\n(?=[*-] )")
                 .Select(entry => entry.Trim().TrimStart('-', '*', ' '))
