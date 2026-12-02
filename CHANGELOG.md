@@ -11,6 +11,7 @@ process.
 
 ### Fixed
 
+- Recognize successful qBittorrent 5.2 logins and use their session cookies.
 - Authors > Update All now refreshes metadata for the full library and reports
   how many authors it will check.
 - Keep works with different Hardcover IDs separate when a shared ISBN or
