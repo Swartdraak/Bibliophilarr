@@ -1,6 +1,7 @@
 import _ from 'lodash';
 import PropTypes from 'prop-types';
 import React, { Component } from 'react';
+import Alert from 'Components/Alert';
 import SelectInput from 'Components/Form/SelectInput';
 import Icon from 'Components/Icon';
 import Button from 'Components/Link/Button';
@@ -289,6 +290,7 @@ class InteractiveImportModalContent extends Component {
       replaceExistingFiles,
       title,
       folder,
+      previousHold,
       isFetching,
       isPopulated,
       isSaving,
@@ -363,6 +365,15 @@ class InteractiveImportModalContent extends Component {
         </ModalHeader>
 
         <ModalBody scrollDirection={scrollDirections.BOTH}>
+          {
+            previousHold &&
+              <Alert kind={kinds.INFO}>
+                <strong>{translate('PreviousLibraryScanDecision')}</strong>
+                <div>{previousHold.path}</div>
+                <div>{previousHold.reason}</div>
+              </Alert>
+          }
+
           <div className={styles.filterContainer}>
             {
               showFilterExistingFiles &&
@@ -597,6 +608,10 @@ InteractiveImportModalContent.propTypes = {
   importMode: PropTypes.string.isRequired,
   title: PropTypes.string,
   folder: PropTypes.string,
+  previousHold: PropTypes.shape({
+    path: PropTypes.string.isRequired,
+    reason: PropTypes.string.isRequired
+  }),
   isFetching: PropTypes.bool.isRequired,
   isPopulated: PropTypes.bool.isRequired,
   isSaving: PropTypes.bool.isRequired,

@@ -7,6 +7,11 @@ process.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the previous library scan decision visible when opening a held file in
+  Manual Import.
+
 ## [2.0.1]
 
 ### Fixed
