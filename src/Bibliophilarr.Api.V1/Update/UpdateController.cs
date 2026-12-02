@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -30,6 +31,21 @@ namespace Bibliophilarr.Api.V1.Update
         public Task<PublicReleaseCheck> CheckPublicRelease(CancellationToken cancellationToken)
         {
             return _publicReleaseDiscovery.Check(BuildInfo.Version, cancellationToken);
+        }
+
+        [HttpGet("bundled")]
+        public List<BundledReleaseNotes> GetBundledReleaseHistory()
+        {
+            var installedVersion = BundledReleaseArchive.VersionKey(BuildInfo.Version);
+            var installs = _updateHistoryService.InstalledSince(DateTime.UnixEpoch)
+                .GroupBy(update => BundledReleaseArchive.VersionKey(update.Version))
+                .ToDictionary(group => group.Key, group => group.Max(update => update.Date));
+
+            return BundledReleaseArchive.Versions.Select(release => release with
+            {
+                Installed = release.Version == installedVersion,
+                InstalledOn = installs.TryGetValue(release.Version, out var date) ? date : null
+            }).ToList();
         }
 
         [HttpGet]
