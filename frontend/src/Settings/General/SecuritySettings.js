@@ -182,11 +182,12 @@ class SecuritySettings extends Component {
         {
           authenticationEnabled ?
             <FormGroup>
-              <FormLabel>{translate('Password')}</FormLabel>
+              <FormLabel name="password">{translate('Password')}</FormLabel>
 
               <FormInputGroup
                 type={inputTypes.PASSWORD}
                 name="password"
+                autoComplete="new-password"
                 onChange={onInputChange}
                 {...password}
               />
@@ -197,11 +198,12 @@ class SecuritySettings extends Component {
         {
           authenticationEnabled ?
             <FormGroup>
-              <FormLabel>{translate('PasswordConfirmation')}</FormLabel>
+              <FormLabel name="passwordConfirmation">{translate('PasswordConfirmation')}</FormLabel>
 
               <FormInputGroup
                 type={inputTypes.PASSWORD}
                 name="passwordConfirmation"
+                autoComplete="new-password"
                 onChange={onInputChange}
                 {...passwordConfirmation}
               />

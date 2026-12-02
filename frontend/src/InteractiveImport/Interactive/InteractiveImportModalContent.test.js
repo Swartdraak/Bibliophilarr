@@ -47,7 +47,7 @@ const second = {
 
 const hardSelectionError = 'The chosen ebook edition is incompatible with this file.';
 
-function renderImport(items, replaceExistingFiles = false) {
+function renderImport(items, replaceExistingFiles = false, previousHold) {
   const submit = jest.fn();
   const props = {
     downloadId: 'fixture-download',
@@ -56,6 +56,7 @@ function renderImport(items, replaceExistingFiles = false) {
     isSaving: false,
     filterExistingFiles: true,
     replaceExistingFiles,
+    previousHold,
     onSortPress: jest.fn(),
     onFilterExistingFilesChange: jest.fn(),
     onReplaceExistingFilesChange: jest.fn(),
@@ -76,6 +77,24 @@ function renderImport(items, replaceExistingFiles = false) {
     secondFile: screen.getByRole('checkbox', { name: 'Select file 2' })
   };
 }
+
+test('keeps the earlier scan decision visible while rechecking the selected edition', () => {
+  const { updateItems, firstFile, importButton } = renderImport([first, second], false, {
+    path: first.path,
+    reason: 'The scan could not verify the work identity.'
+  });
+
+  fireEvent.click(firstFile);
+  updateItems([{ ...first, selectionRejection: hardSelectionError }, second]);
+  expect(screen.getByText('The scan could not verify the work identity.')).toBeVisible();
+  expect(screen.getByText(first.path)).toBeVisible();
+  expect(screen.getByText(hardSelectionError)).toBeVisible();
+  expect(importButton).toBeDisabled();
+
+  updateItems([first, second]);
+  expect(screen.getByText('The scan could not verify the work identity.')).toBeVisible();
+  expect(importButton).toBeEnabled();
+});
 
 test('blocks a selected format mismatch, keeps its reason visible, and permits the eligible file alone', () => {
   const { submit, updateItems, importButton, firstFile, secondFile } = renderImport([first, second]);

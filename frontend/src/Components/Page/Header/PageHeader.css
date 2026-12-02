@@ -79,27 +79,6 @@
   flex-grow: 1;
 }
 
-.donate {
-  composes: link from '~Components/Link/Link.css';
-
-  align-self: center;
-  width: 40px;
-  border-radius: 6px;
-  color: var(--white);
-  text-align: center;
-  line-height: 40px;
-
-  &:hover,
-  &:focus-visible {
-    background-color: var(--headerControlColor);
-    color: var(--white);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--inputFocusBorderColor);
-  }
-}
-
 @media only screen and (max-width: $breakpointSmall) {
   .logoContainer {
     flex-basis: 52px;
@@ -116,9 +95,5 @@
 
   .sidebarToggleContainer {
     display: flex;
-  }
-
-  .donate {
-    display: none;
   }
 }
