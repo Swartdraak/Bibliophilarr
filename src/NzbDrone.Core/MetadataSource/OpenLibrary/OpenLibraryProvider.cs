@@ -284,6 +284,8 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
             SearchTotalMismatch,
             SearchPageMismatch,
             InvalidSearchWorkSet,
+            SearchReturnedEditionInsteadOfWork,
+            DuplicateSearchWorkId,
             KnownWorkMissingFromSearch,
             SearchAuthorCreditMismatch,
             DirectWorkRejected,
@@ -339,10 +341,18 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
 
                     foreach (var doc in page.Docs)
                     {
-                        var id = GetIsbnLookupWorkId(doc?.Key);
-                        if (id == null || (doc.Key != id && doc.Key != $"/works/{id}") || !searchDocs.TryAdd(id, doc))
+                        var key = doc?.Key;
+                        var id = GetIsbnLookupWorkId(key);
+                        if (id == null || (key != id && key != $"/works/{id}"))
                         {
-                            return AuthorWorkGapRecovery.InvalidSearchWorkSet;
+                            return IsIndexedEditionKey(key)
+                                ? AuthorWorkGapRecovery.SearchReturnedEditionInsteadOfWork
+                                : AuthorWorkGapRecovery.InvalidSearchWorkSet;
+                        }
+
+                        if (!searchDocs.TryAdd(id, doc))
+                        {
+                            return AuthorWorkGapRecovery.DuplicateSearchWorkId;
                         }
                     }
                 }
@@ -396,6 +406,17 @@ namespace NzbDrone.Core.MetadataSource.OpenLibrary
         {
             var workId = GetIsbnLookupWorkId(key);
             return workId != null && key == $"/works/{workId}" ? workId : null;
+        }
+
+        private static bool IsIndexedEditionKey(string key)
+        {
+            const string worksPath = "/works/";
+            var editionKey = key?.StartsWith(worksPath, StringComparison.Ordinal) == true
+                ? key[worksPath.Length..]
+                : key;
+            var editionId = OpenLibraryIdNormalizer.NormalizeEditionId(editionKey);
+            return editionId != null &&
+                (key == editionId || key == $"/books/{editionId}" || key == $"{worksPath}{editionId}");
         }
 
         private List<OlSearchDoc> GetAuthorWorkSearchDocs(string normalizedAuthorId)
