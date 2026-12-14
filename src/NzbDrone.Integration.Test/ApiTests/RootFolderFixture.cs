@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -123,16 +125,24 @@ namespace NzbDrone.Integration.Test.ApiTests
             }
         }
 
-        [Test]
-        public void invalid_path_should_return_bad_request()
+        [TestCase("{}", "Enter an absolute path to the library folder.")]
+        [TestCase("{\"path\":null}", "Enter an absolute path to the library folder.")]
+        [TestCase("{\"path\":\"\"}", "Enter an absolute path to the library folder.")]
+        [TestCase("{\"path\":\" \"}", "Enter an absolute path to the library folder.")]
+        [TestCase("{\"path\":\"invalid_path\"}", "Invalid Path: 'invalid_path'")]
+        public void invalid_path_should_explain_the_rejection_and_leave_root_folders_unchanged(string body, string expectedMessage)
         {
-            var rootFolder = new RootFolderResource
-            {
-                Path = "invalid_path"
-            };
+            var previousIds = RootFolders.All().Select(folder => folder.Id).ToArray();
+            var request = RootFolders.BuildRequest();
+            request.Method = HttpMethod.Post;
+            request.Body = body;
 
-            var postResponse = RootFolders.InvalidPost(rootFolder);
-            postResponse.Should().NotBeNull();
+            using var failures = JsonDocument.Parse(RootFolders.Execute(request, HttpStatusCode.BadRequest));
+            var pathFailure = failures.RootElement.EnumerateArray().Single(failure =>
+                string.Equals(failure.GetProperty("propertyName").GetString(), "path", StringComparison.OrdinalIgnoreCase));
+
+            pathFailure.GetProperty("errorMessage").GetString().Should().Be(expectedMessage);
+            RootFolders.All().Select(folder => folder.Id).Should().BeEquivalentTo(previousIds);
         }
     }
 }

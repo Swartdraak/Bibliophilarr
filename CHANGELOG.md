@@ -9,6 +9,7 @@ process.
 
 ### Fixed
 
+- Explain that an empty root folder path requires an absolute library path.
 - Remove the inactive Donate link from the WebUI header and repository funding settings.
 - Keep the previous library scan decision visible when opening a held file in
   Manual Import.

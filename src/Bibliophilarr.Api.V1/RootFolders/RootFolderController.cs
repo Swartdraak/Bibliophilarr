@@ -41,6 +41,7 @@ namespace Bibliophilarr.Api.V1.RootFolders
 
             SharedValidator.RuleFor(c => c.Path)
                 .Cascade(CascadeMode.Stop)
+                .NotEmpty().WithMessage("Enter an absolute path to the library folder.")
                 .IsValidPath()
                 .SetValidator(mappedNetworkDriveValidator)
                 .SetValidator(startupFolderValidator)
