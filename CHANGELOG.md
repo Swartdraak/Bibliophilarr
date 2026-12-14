@@ -23,6 +23,8 @@ process.
 - Report approved and rejected files separately from candidate identification
   in import decision logs, including failures to read metadata. Keep
   candidate and provider counts specific to each concurrent import.
+- Distinguish edition IDs, repeated work IDs, and malformed records in Open
+  Library bibliography recovery logs.
 - Cancel pending download monitoring callbacks when the app shuts down.
 
 ### Added

@@ -527,6 +527,8 @@ namespace NzbDrone.Core.Test.MetadataSource.OpenLibrary
         [TestCase("missing prior", false)]
         [TestCase("duplicate search ID", false)]
         [TestCase("edition key", false)]
+        [TestCase("edition ID under works path", false)]
+        [TestCase("nested edition path", false)]
         [TestCase("malformed search ID", false)]
         [TestCase("wrong search credit", false)]
         [TestCase("unavailable search", false)]
@@ -582,6 +584,12 @@ namespace NzbDrone.Core.Test.MetadataSource.OpenLibrary
                     break;
                 case "edition key":
                     docs[1].Key = "/books/OL45883M";
+                    break;
+                case "edition ID under works path":
+                    docs[1].Key = "/works/OL45883M";
+                    break;
+                case "nested edition path":
+                    docs[1].Key = "/works//books/OL45883M";
                     break;
                 case "malformed search ID":
                     docs[1].Key = "/other/OL45883W";
@@ -660,7 +668,9 @@ namespace NzbDrone.Core.Test.MetadataSource.OpenLibrary
                     "count approximate" or "count absent" => "SearchInexactTotal",
                     "wrong start" or "short search page" => "SearchPageMismatch",
                     "missing prior" => "KnownWorkMissingFromSearch",
-                    "duplicate search ID" or "edition key" or "malformed search ID" => "InvalidSearchWorkSet",
+                    "duplicate search ID" => "DuplicateSearchWorkId",
+                    "edition key" or "edition ID under works path" => "SearchReturnedEditionInsteadOfWork",
+                    "malformed search ID" or "nested edition path" => "InvalidSearchWorkSet",
                     "wrong search credit" => "SearchAuthorCreditMismatch",
                     "unavailable search" => "SearchUnavailable",
                     "work unavailable" or "work timeout" => "DirectWorkUnavailable",
